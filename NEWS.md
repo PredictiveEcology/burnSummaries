@@ -1,5 +1,9 @@
 # burnSummaries (development version)
 
+* The figures are saved with `device = ragg::agg_png`, and `ragg` is in `reqdPkgs`. The `type = "cairo"` they
+  passed was already ignored: ggplot2 uses ragg for PNG files whenever it is installed. Naming the device means a
+  run without ragg fails instead of quietly drawing them with the slower `grDevices::png()`.
+
 # burnSummaries 2.0.1
 
 * Requires fireregimetools 0.1.2 or later.

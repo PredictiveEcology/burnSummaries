@@ -7,7 +7,7 @@ defineModule(sim, list(
            comment = c(ORCID = "0000-0001-7146-8135"))
   ),
   childModules = character(0),
-  version = list(burnSummaries = "2.0.1.9000"),
+  version = list(burnSummaries = "2.0.1.9001"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -26,7 +26,7 @@ defineModule(sim, list(
                   ## 0.1.2: documents that load_nbac_polys() keeps NFIREID, which groups split NBAC fires
                   "FOR-CAST/fireregimetools@main (>= 0.1.2)",
                   "ggplot2", "ggspatial", "googledrive", "patchwork",
-                  "reproducible", "sf",
+                  "ragg", "reproducible", "sf",
                   ## dirnamesFromSet() (bare-number replicate folders), resolveSimYears(), padYears();
                   ## 3.2.1.9077: dirnamesFromSet() named by replicate id, repFiles(), tagReplicate()
                   "PredictiveEcology/SpaDES.core@development (>= 3.2.1.9077)",
@@ -1005,7 +1005,7 @@ plotFun <- function(sim) {
 
   if ("png" %in% P(sim)$.plots) {
     fggCumulBurnMap <- file.path(figurePath(sim), "cumulative_burn_maps.png")
-    ggplot2::ggsave(fggCumulBurnMap, ggCumulBurnMap, height = 10, width = 20, type = "cairo")
+    ggplot2::ggsave(fggCumulBurnMap, ggCumulBurnMap, height = 10, width = 20, device = ragg::agg_png)
     sim <- registerOutputs(fggCumulBurnMap, sim)
   }
 
@@ -1061,7 +1061,7 @@ plotFun <- function(sim) {
   if ("png" %in% P(sim)$.plots) {
     if (isTRUE(fireModelUsesTargetSize) && !is.null(ggHistExp)) {
       fggHistExp <- file.path(figurePath(sim), "expected_number_size_fires.png")
-      ggplot2::ggsave(fggHistExp, ggHistExp, height = 10, width = 10, type = "cairo")
+      ggplot2::ggsave(fggHistExp, ggHistExp, height = 10, width = 10, device = ragg::agg_png)
       sim <- registerOutputs(fggHistExp, sim)
     }
 
@@ -1069,7 +1069,7 @@ plotFun <- function(sim) {
       message("no simulated fires in ", studyAreaName, "; skipping the fire-size histogram")
     } else {
       fggHistSim <- file.path(figurePath(sim), "simulated_number_size_fires.png")
-      ggplot2::ggsave(fggHistSim, ggHistSim, height = 10, width = 10, type = "cairo")
+      ggplot2::ggsave(fggHistSim, ggHistSim, height = 10, width = 10, device = ragg::agg_png)
       sim <- registerOutputs(fggHistSim, sim)
     }
   }
@@ -1102,7 +1102,7 @@ plotFun <- function(sim) {
         plot = ggExpVsSim,
         height = 10,
         width = 10,
-        type = "cairo"
+        device = ragg::agg_png
       )
       sim <- registerOutputs(fggExpVsSim, sim)
 
@@ -1112,7 +1112,7 @@ plotFun <- function(sim) {
         plot = ggExpVsSimHex,
         height = 10,
         width = 10,
-        type = "cairo"
+        device = ragg::agg_png
       )
       sim <- registerOutputs(fggExpVsSimHex, sim)
     }
