@@ -23,12 +23,15 @@ test_that("the aggregation factor is the smallest integer whose cell is at least
 
 test_that("by default every cause is kept and only prescribed burns are dropped, from both records", {
   r <- fineGrid()
-  nbac <- polyOf(r, 1:4, 1990L, cause = c("Natural", "Undetermined", "Human", "Natural"),
-                 prescribed = c("false", "false", "false", "true"))
-  nfdb <- polyOf(r, 5:6, 1960L, prescribed = c(NA, "yes")) ## NFDB polygons: PRESCRIBED "yes"
-  nfdb$CAUSE <- c("H", "N")
+  nbac <- polyOf(r, 1:5, 1990L, cause = c("Natural", "Undetermined", "Human", "Human", "Natural"),
+                 prescribed = c("false", "false", "false", "true", "true"))
+  nfdb <- polyOf(r, 6:8, 1960L, cause = c("Human", "Human", "Natural"),
+                 prescribed = c(NA, "yes", "yes")) ## NFDB polygons: PRESCRIBED "yes"
+  nfdb$CAUSE <- c("H", "H", "N")
   fires <- suppressMessages(historicFirePolys(nbac, nfdb, 1972L))
-  expect_identical(sort(fires$YEAR), c(1960L, 1990L, 1990L, 1990L)) ## the two prescribed fires go
+  ## the two human-caused prescribed burns (NBAC cell 4, NFDB cell 7) go; a fire of natural cause is a
+  ## wildfire whatever its flag (NBAC cell 5, NFDB cell 8; fireregimetools >= 0.1.2.9001)
+  expect_identical(sort(fires$YEAR), c(1960L, 1960L, 1990L, 1990L, 1990L, 1990L))
 })
 
 test_that("historicFirePolys keeps only the fires of fireCauses, and no prescribed burn, of both records", {
@@ -38,7 +41,9 @@ test_that("historicFirePolys keeps only the fires of fireCauses, and no prescrib
   nfdb <- polyOf(r, 4:6, 1960L, prescribed = c(NA, NA, "yes")) ## NFDB polygons: PRESCRIBED "yes"
   nfdb$CAUSE <- c("N", "H", "N")
   fires <- suppressMessages(historicFirePolys(nbac, nfdb, 1972L, c("natural", "unknown")))
-  expect_identical(sort(fires$YEAR), c(1960L, 1990L)) ## NBAC cell 1, NFDB cell 4; the prescribed NFDB natural fire (cell 6) goes
+  ## NBAC cell 1 and NFDB cells 4 and 6: cell 6 is flagged prescribed but of natural cause, so a
+  ## wildfire (fireregimetools >= 0.1.2.9001); NBAC cell 3, flagged and of unknown cause, goes
+  expect_identical(sort(fires$YEAR), c(1960L, 1960L, 1990L))
 })
 
 test_that("the historic map is the share of burnable area burned per year, two fires on one patch count once", {
@@ -98,11 +103,12 @@ test_that("multi mode writes both maps at the coarse cell and keeps only the fir
   dir.create(file.path(out, "rep01"), recursive = TRUE, showWarnings = FALSE)
   terra::writeRaster(terra::rast(r, vals = 1L), file.path(out, "rep01", "flammableMap_year4.tif"), overwrite = TRUE)
   terra::writeRaster(terra::rast(r, vals = 0L), file.path(out, "rep01", "burnMap_year4.tif"), overwrite = TRUE)
+  ## the 2001 fire is a prescribed burn of unknown cause (one of natural cause would be a wildfire)
   nbac <- polyOf(r, c(1, 1, 1, 2), c(2000L, 2000L, 2001L, 2002L),
-                 cause = c("Natural", "Undetermined", "Natural", "Human"),
+                 cause = c("Natural", "Undetermined", "Undetermined", "Human"),
                  prescribed = c("false", "false", "false", "false"))
   nbac$PRESCRIBED[3] <- "true"
-  nbac$CAUSE <- "N"
+  nbac$CAUSE <- c("N", "U", "U", "H")
   nfdb <- nbac[0, ]
   testthat::local_mocked_bindings(
     fetch_nbac_polys = function(...) nbac,

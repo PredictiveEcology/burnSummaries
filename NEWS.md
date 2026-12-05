@@ -1,5 +1,8 @@
 # burnSummaries (development version)
 
+* `reqdPkgs` needs fireregimetools 0.1.2.9001 or later (2.0.1.9002). From that version a fire of natural cause is a
+  wildfire whatever its prescribed flag, so the observed burn rates keep fires such as the 2017 Kenow Fire, which
+  NBAC flags as prescribed. The tests of the prescribed-burn rule now use burns of human or unknown cause.
 * The inputs, parameters and outputs tables of `burnSummaries.Rmd` are drawn with `SpaDES.docs::moduleTable()` (SpaDES.docs 0.6.5.9000 or later). In a PDF they continue across pages with their header repeated, in place of a single float that was cut off at the bottom of the page or, when long enough, stopped LaTeX.
 * The figures are saved with `device = ragg::agg_png`, and `ragg` is in `reqdPkgs`. The `type = "cairo"` they
   passed was already ignored: ggplot2 uses ragg for PNG files whenever it is installed. Naming the device means a
