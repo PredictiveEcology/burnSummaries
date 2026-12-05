@@ -1,5 +1,6 @@
 # burnSummaries (development version)
 
+* The inputs, parameters and outputs tables of `burnSummaries.Rmd` are drawn with `SpaDES.docs::moduleTable()` (SpaDES.docs 0.6.5.9000 or later). In a PDF they continue across pages with their header repeated, in place of a single float that was cut off at the bottom of the page or, when long enough, stopped LaTeX.
 * The figures are saved with `device = ragg::agg_png`, and `ragg` is in `reqdPkgs`. The `type = "cairo"` they
   passed was already ignored: ggplot2 uses ragg for PNG files whenever it is installed. Naming the device means a
   run without ragg fails instead of quietly drawing them with the slower `grDevices::png()`.
