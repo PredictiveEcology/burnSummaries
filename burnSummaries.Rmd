@@ -222,7 +222,9 @@ In multi mode it reads the replicates' saved files, listed in `outputsDF` or fou
 
 ```{r moduleInputs-burnSummaries, echo = FALSE, eval = TRUE, message = FALSE, warning = FALSE}
 df_inputs <- SpaDES.core::moduleInputs("burnSummaries", "..")
-SpaDES.docs::moduleTable(df_inputs, caption = "List of (ref:burnSummaries) input objects and their description.")
+knitr::kable(df_inputs,
+             caption = "List of (ref:burnSummaries) input objects and their description.") |>
+  kableExtra::kable_styling(latex_options = "scale_down", full_width = FALSE)
 ```
 
 Table \@ref(tab:moduleParams-burnSummaries) lists the parameters.
@@ -232,7 +234,8 @@ In multi mode, `reps` lists the replicates, `simTimes` gives the start and end o
 
 ```{r moduleParams-burnSummaries, echo = FALSE, eval = TRUE, message = FALSE, warning = FALSE}
 df_params <- SpaDES.core::moduleParams("burnSummaries", "..")
-SpaDES.docs::moduleTable(df_params, caption = "List of (ref:burnSummaries) parameters and their description.")
+knitr::kable(df_params, caption = "List of (ref:burnSummaries) parameters and their description.") |>
+  kableExtra::kable_styling(latex_options = "scale_down", full_width = FALSE)
 ```
 
 ### Events
@@ -299,7 +302,8 @@ Description of the module outputs (Table \@ref(tab:moduleOutputs-burnSummaries))
 
 ```{r moduleOutputs-burnSummaries, echo = FALSE, eval = TRUE, message = FALSE, warning = FALSE}
 df_outputs <- SpaDES.core::moduleOutputs("burnSummaries", "..")
-SpaDES.docs::moduleTable(df_outputs, caption = "List of (ref:burnSummaries) outputs and their description.")
+knitr::kable(df_outputs, caption = "List of (ref:burnSummaries) outputs and their description.") |>
+  kableExtra::kable_styling(latex_options = "scale_down", full_width = FALSE)
 ```
 
 ### Links to other modules
