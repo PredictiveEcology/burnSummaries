@@ -1,5 +1,9 @@
 # burnSummaries (development version)
 
+* `reqdPkgs` names forestInputs 0.0.1.9005 or later (2.0.1.9003). The stand age map used when no
+  `nonForest_timeSinceDisturbance` is supplied comes from `prepInputsStandAgeMap()`, which moved from LandR
+  to forestInputs (LandR re-exports it), so a pipeline that fingerprints modules by their `reqdPkgs` now
+  re-runs this module when only forestInputs changes.
 * `reqdPkgs` needs fireregimetools 0.1.2.9001 or later (2.0.1.9002). From that version a fire of natural cause is a
   wildfire whatever its prescribed flag, so the observed burn rates keep fires such as the 2017 Kenow Fire, which
   NBAC flags as prescribed. The tests of the prescribed-burn rule now use burns of human or unknown cause.
