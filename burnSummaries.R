@@ -7,7 +7,7 @@ defineModule(sim, list(
            comment = c(ORCID = "0000-0001-7146-8135"))
   ),
   childModules = character(0),
-  version = list(burnSummaries = "2.0.1.9002"),
+  version = list(burnSummaries = "2.0.1.9003"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -22,6 +22,9 @@ defineModule(sim, list(
   ## fireregimetools uses libarchive for extraction when it is installed, which handles the zip64
   ## archives R's internal unzip cannot -- so keep it available.
   reqdPkgs = list("archive", "data.table", "dplyr", "httr2", "PredictiveEcology/LandR@development",
+                  ## prepInputsStandAgeMap(), which LandR re-exports, lives here: named so that a change
+                  ## to it alone re-runs this module where a pipeline fingerprints modules by reqdPkgs
+                  "PredictiveEcology/forestInputs@development (>= 0.0.1.9005)",
                   ## filter_fire_records(): the observed fires of `fireCauses`, without prescribed burns (9012);
                   ## 0.1.2: documents that load_nbac_polys() keeps NFIREID, which groups split NBAC fires
                   "FOR-CAST/fireregimetools@main (>= 0.1.2.9001)",
