@@ -757,7 +757,7 @@ FireSummaries <- function(sim) {
   checkBurnTotals(byRep$fireTotals, stats::setNames(mod$burnMapTotals, repIDs))
 
   f_out <- file.path(outputPath(sim), paste0("burnSummaries_fireSizes_allReps.csv"))
-  writeAllReps(readRep, length(repIDs), byRep$columns, f_out)
+  writeAllReps(readRep, repIDs, byRep$columns, f_out)
 
   ## TODO: add this file to list of outputs
   sim <- registerOutputs(f_out, sim)
@@ -824,14 +824,16 @@ emptyFireSizes <- function() {
 ##   other replicates' rows, so the tables are summed;
 ## - `fireTotals`: the sum of each replicate's fire sizes (`rep`, `simSize`), for checkBurnTotals();
 ## - `sizeCounts`: the fires the figures draw, counted by size (fireSizeCounts());
-## - `columns`: each replicate's table with no rows, for writeAllReps().
+## - `columns`: each replicate's table with no rows (NULL for a replicate with none), for writeAllReps().
 ## `year` is made a number once per replicate, after firesFromPieces() has grouped by it.
+## `readRep()` must return a new table on each call, as reading the file does: this pass converts the table it gets
+## in place (firesFromPieces(copy = FALSE)), and writeAllReps() reads each replicate again and needs it unchanged.
 summariseReplicates <- function(readRep, reps, simTimes, period, blockYears, pixelHa, studyAreaName) {
   noFires <- data.frame(rep = integer(0), year = numeric(0), simSize = numeric(0))
   regime <- vector("list", length(reps))
   blocks <- fireBlockTable(noFires, reps, simTimes, blockYears, pixelHa)
   fireTotals <- list(data.frame(rep = integer(0), simSize = numeric(0)))
-  columns <- list()
+  columns <- vector("list", length(reps))
   sizeCounts <- fireSizeCounts(firesFromPieces(emptyFireSizes()), studyAreaName)
   for (i in seq_along(reps)) {
     part <- readRep(i)
@@ -840,7 +842,7 @@ summariseReplicates <- function(readRep, reps, simTimes, period, blockYears, pix
       next
     }
     checkFireYears(part$year)
-    columns[[length(columns) + 1L]] <- part[0L]
+    columns[[i]] <- part[0L]
     fireTotals[[length(fireTotals) + 1L]] <- data.frame(rep = reps[i],
                                                         simSize = sum(as.numeric(part$simSize), na.rm = TRUE))
     fires <- firesFromPieces(part, copy = FALSE) ## converts the columns of `part`, which is not used again
@@ -857,17 +859,28 @@ summariseReplicates <- function(readRep, reps, simTimes, period, blockYears, pix
        sizeCounts = sizeCounts, columns = columns)
 }
 
-## The second pass of FireSummaries(): the fire sizes of every replicate in one CSV, `file`, appended a replicate at a
-## time. `columns` holds each replicate's table with no rows (summariseReplicates()). Bound together, they have the
-## columns, in order and type, of the replicates' tables bound by data.table::rbindlist(fill = TRUE), as multi mode
-## bound them through 2.0.1.9004; a replicate whose columns differ is bound to them before it is written. So the file
-## is the one data.table::fwrite() wrote of the bound table. With no replicate, the columns of emptyFireSizes().
-writeAllReps <- function(readRep, nReps, columns, file) {
-  header <- if (length(columns)) data.table::rbindlist(columns, use.names = TRUE, fill = TRUE) else emptyFireSizes()
+## The second pass of FireSummaries(): the fire sizes of every replicate, `readRep(i)` for replicate `reps[i]`, in one
+## CSV, `file`, appended a replicate at a time. `columns[[i]]` is replicate `i`'s table with no rows, as the first
+## pass read it (summariseReplicates()). Bound together, they have the columns, in order and type, of the
+## replicates' tables bound by data.table::rbindlist(fill = TRUE), as multi mode bound them through 2.0.1.9004; a
+## replicate whose columns differ is bound to them before it is written. So the file is the one data.table::fwrite()
+## wrote of the bound table. With no replicate, the columns of emptyFireSizes(). A replicate whose table is not the
+## one the first pass read -- other columns or types, as from a reader that returned the table the first pass
+## converted in place -- stops: its rows would not line up with the header.
+writeAllReps <- function(readRep, reps, columns, file) {
+  read <- Filter(Negate(is.null), columns)
+  header <- if (length(read)) data.table::rbindlist(read, use.names = TRUE, fill = TRUE) else emptyFireSizes()
   data.table::fwrite(header, file)
-  for (i in seq_len(nReps)) {
+  for (i in seq_along(reps)) {
     part <- readRep(i)
-    if (is.null(part) || nrow(part) == 0L) next
+    if (is.null(part) && is.null(columns[[i]])) next
+    if (is.null(part) || !identical(lapply(part, class), lapply(columns[[i]], class))) {
+      extra <- setdiff(names(part), names(header))
+      stop("burnSummaries: the fire sizes of replicate ", reps[i], " differ from the table the first pass read",
+           if (length(extra)) paste0(" (columns the others lack: ", paste(extra, collapse = ", "), ")"),
+           "; `readRep()` must return a new table on each call")
+    }
+    if (nrow(part) == 0L) next
     if (!identical(lapply(part, class), lapply(header, class))) {
       part <- data.table::rbindlist(list(header, part), use.names = TRUE, fill = TRUE)
     }
@@ -880,7 +893,8 @@ writeAllReps <- function(readRep, nReps, columns, file) {
 ## (`targetSize`, `simSize`), with how many of them have an `expSize` (`nExpSize`); added to `counts` when given.
 ## Sizes are whole cell counts, so a few tens of thousands of pairs stand for tens of millions of fires, and the
 ## histograms (their bins and medians), the hex bins and the regression line drawn from the counts are those of the
-## fires.
+## fires. A fire model whose target sizes are not whole cell counts would give about one pair per fire: the figures
+## would still be right, but the counts no smaller than the fires.
 fireSizeCounts <- function(fires, studyAreaName, counts = NULL) {
   new <- fires[simArea == studyAreaName & (simSize > 0 | targetSize > 0),
                list(N = .N, nExpSize = sum(!is.na(expSize))), by = c("targetSize", "simSize")]

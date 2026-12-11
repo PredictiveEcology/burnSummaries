@@ -166,7 +166,7 @@ readerOf <- function(tables) function(i) data.table::copy(tables[[i]])
 test_that("one replicate at a time gives the tables, the CSV and the burn check that binding them all gave", {
   tables <- repTables()
   reps <- seq_along(tables)
-  burnMapTotals <- c(39 + 100000, 0, 0, 14, 8) ## replicate 1 off by 1, to raise the warning
+  burnMapTotals <- c(39 + 100000, 0, 0, 14, 8) ## replicate 1 is off by 7 (100046 burned), to raise the warning
   for (period in list(c(0, 30), c(10, 30))) {
     for (blockYears in c(10, 5)) {
       old <- withr::local_tempfile(fileext = ".csv")
@@ -176,7 +176,7 @@ test_that("one replicate at a time gives the tables, the CSV and the burn check 
         class = "burnSummariesBurnTotals"
       )
       got <- summariseReplicates(readerOf(tables), reps, c(0, 30), period, blockYears, 6.25, "test")
-      writeAllReps(readerOf(tables), length(reps), got$columns, new)
+      writeAllReps(readerOf(tables), reps, got$columns, new)
       expect_identical(got$regime, ref$regime)
       expect_identical(got$blocks, ref$blocks)
       expect_identical(readLines(new), readLines(old))
@@ -204,7 +204,7 @@ test_that("the replicates' order, and replicates with one column type, give the 
   new <- withr::local_tempfile(fileext = ".csv")
   ref <- suppressWarnings(fireSummariesOld(tables, reps, c(0, 30), c(0, 30), 10, 1, c(8, 100039, 0), old))
   got <- summariseReplicates(readerOf(tables), reps, c(0, 30), c(0, 30), 10, 1, "test")
-  writeAllReps(readerOf(tables), length(reps), got$columns, new)
+  writeAllReps(readerOf(tables), reps, got$columns, new)
   expect_identical(got$regime, ref$regime)
   expect_identical(got$blocks, ref$blocks)
   expect_identical(readLines(new), readLines(old))
@@ -217,7 +217,7 @@ test_that("with no replicate to read, the CSV has the columns of a replicate wit
   new <- withr::local_tempfile(fileext = ".csv")
   ref <- fireSummariesOld(tables, 1:2, c(0, 30), c(0, 30), 10, 1, c(0, 0), old)
   got <- summariseReplicates(readerOf(tables), 1:2, c(0, 30), c(0, 30), 10, 1, "test")
-  writeAllReps(readerOf(tables), 2L, got$columns, new)
+  writeAllReps(readerOf(tables), 1:2, got$columns, new)
   expect_identical(readLines(new), readLines(old))
   expect_identical(got$regime, ref$regime)
   expect_identical(got$blocks, ref$blocks)
@@ -225,12 +225,29 @@ test_that("with no replicate to read, the CSV has the columns of a replicate wit
   expect_no_warning(checkBurnTotals(got$fireTotals, c(`1` = 0, `2` = 0)))
 })
 
-test_that("a year that is not a number stops the first pass, before the CSV is written", {
+test_that("a year that is not a number stops the first pass", {
   tables <- repTables()
   tables[[4]]$year[2] <- "year12"
   expect_error(
     summariseReplicates(readerOf(tables), seq_along(tables), c(0, 30), c(0, 30), 10, 1, "test"),
     "year12"
+  )
+})
+
+test_that("a reader that returns the table the first pass converted stops the CSV", {
+  ## the first pass converts each table in place; a reader that hands the same object back changes its types
+  ## (LandMine rows) or adds columns no replicate had (scfm rows: fireID and targetSize)
+  for (tables in list(repTables()[1], repTables()[5])) {
+    cached <- function(i) tables[[i]]
+    got <- summariseReplicates(cached, 1L, c(0, 30), c(0, 30), 10, 1, "test")
+    expect_error(
+      writeAllReps(cached, 1L, got$columns, withr::local_tempfile(fileext = ".csv")),
+      "differ from the table the first pass read.*new table on each call"
+    )
+  }
+  expect_error(
+    writeAllReps(cached, 1L, got$columns, withr::local_tempfile(fileext = ".csv")),
+    "columns the others lack: fireID, targetSize"
   )
 })
 
