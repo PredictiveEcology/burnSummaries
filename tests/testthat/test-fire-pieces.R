@@ -69,3 +69,53 @@ test_that("an empty fireSizes table gives an empty table of fires", {
   r <- simulatedFireRegime(f, reps = 1L, simTimes = c(0, 10), pixelHa = 1)
   expect_identical(r$nFires, 0L)
 })
+
+## The block table was built from one logical mask per (replicate, block) pair, as long as the fire table
+## each (4 kB per fire for 50 replicates of 20 blocks). It is now one grouped pass; this is the former
+## implementation, kept as the reference the new one must reproduce exactly.
+fireBlockTableMasks <- function(fireSizes, reps, simTimes, blockYears, pixelHa) {
+  starts <- seq(simTimes[1], simTimes[2] - blockYears, by = blockYears)
+  yr <- as.numeric(fireSizes$year)
+  sz <- as.numeric(fireSizes$simSize)
+  out <- expand.grid(rep = reps, block = starts)
+  inBlock <- lapply(seq_len(nrow(out)), function(i)
+    fireSizes$rep == out$rep[i] & yr > out$block[i] & yr <= out$block[i] + blockYears & sz > 0)
+  out$nFires <- vapply(inBlock, sum, numeric(1))
+  out$areaBurnedHa <- vapply(inBlock, function(k) sum(sz[k]) * pixelHa, numeric(1))
+  out
+}
+
+test_that("fireBlockTable() gives the table the per-pair masks gave", {
+  ## years on block edges (0 excluded, 10 and 20 in, 30 in the last block), zero-size fires, rep 3 has
+  ## no fires, block 20-30 has none for rep 2, years outside simTimes (-5, 31, 99), rep 9 not in `reps`;
+  ## year is character, as rbindlist(idcol = "year") gives
+  f <- data.frame(
+    rep = c(1, 1, 1, 1, 1, 2, 2, 2, 2, 9, 1, 2, 1),
+    year = as.character(c(0, 1, 10, 11, 20, 5, 10, 25, 21, 15, 31, -5, 99)),
+    simSize = c(4, 0, 3, 2, 7, 1, 6, 0, 5, 8, 9, 9, 9)
+  )
+  for (reps in list(1:3, c(3L, 1L, 2L), 1:2)) {
+    for (by in c(10, 5)) {
+      expect_identical(
+        fireBlockTable(f, reps, c(0, 30), by, 2.5),
+        fireBlockTableMasks(f, reps, c(0, 30), by, 2.5)
+      )
+    }
+  }
+  ## a last block shorter than blockYears is left out; an offset start
+  expect_identical(
+    fireBlockTable(f, 1:3, c(0, 25), 10, 1),
+    fireBlockTableMasks(f, 1:3, c(0, 25), 10, 1)
+  )
+  expect_identical(
+    fireBlockTable(f, 1:3, c(5, 35), 10, 1),
+    fireBlockTableMasks(f, 1:3, c(5, 35), 10, 1)
+  )
+  ## no fires at all: 0, not NA
+  none <- f[0, ]
+  expect_identical(
+    fireBlockTable(none, 1:2, c(0, 20), 10, 1),
+    fireBlockTableMasks(none, 1:2, c(0, 20), 10, 1)
+  )
+  expect_true(all(fireBlockTable(none, 1:2, c(0, 20), 10, 1)$nFires == 0))
+})
