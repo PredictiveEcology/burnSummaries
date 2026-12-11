@@ -7,7 +7,7 @@ defineModule(sim, list(
            comment = c(ORCID = "0000-0001-7146-8135"))
   ),
   childModules = character(0),
-  version = list(burnSummaries = "2.0.1.9004"),
+  version = list(burnSummaries = "2.0.1.9005"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -26,8 +26,9 @@ defineModule(sim, list(
                   ## to it alone re-runs this module where a pipeline fingerprints modules by reqdPkgs
                   "PredictiveEcology/forestInputs@development (>= 0.0.1.9005)",
                   ## filter_fire_records(): the observed fires of `fireCauses`, without prescribed burns (9012);
-                  ## 0.1.2: documents that load_nbac_polys() keeps NFIREID, which groups split NBAC fires
-                  "FOR-CAST/fireregimetools@main (>= 0.1.2.9001)",
+                  ## 0.1.2: documents that load_nbac_polys() keeps NFIREID, which groups split NBAC fires;
+                  ## 0.1.2.9002: fire_size_histogram(count_col =) draws the histograms from counts of fires by size
+                  "FOR-CAST/fireregimetools@main (>= 0.1.2.9002)",
                   "ggplot2", "ggspatial", "googledrive", "patchwork",
                   "ragg", "reproducible", "sf",
                   ## dirnamesFromSet() (bare-number replicate folders), resolveSimYears(), padYears();
@@ -143,9 +144,9 @@ defineModule(sim, list(
                               "Multi mode, optional: both burn maps are restricted to cells whose centre",
                               "is inside it. An `sf` object is also accepted.")),
   ),
+  ## Through 2.0.1.9004 multi mode also put the fire sizes of every replicate in one table, `fireSizes`. It now
+  ## reads one replicate at a time; that table is `burnSummaries_fireSizes_allReps.csv`.
   outputObjects = bindrows(
-    createsOutput("fireSizes", "data.table",
-                  desc = "summary fire sizes table"),
     createsOutput("rstTimeSinceFire", "SpatRaster",
                   desc = "map of time since last burn, with non-flammable pixels receiving `NA`.")
   )
@@ -430,26 +431,10 @@ InitMulti <- function(sim) {
   pixelSize <- terra::res(flammableMap) ## keep both x and y dimensions
 
   fbms <- repFiles(mod$repDirs, paste0("burnMap_year", pad$end, ".tif"), mod$outputFiles)
-  burnReps <- Map(rep = mod$allReps, fbm = fbms, function(rep, fbm) {
-    message(paste("Loading burn maps for rep", rep, "..."))
-
-    stopifnot(file.exists(fbm))
-
-    cumulBurnMap <- terra::rast(fbm)
-
-    ## sanity check
-    terra::compareGeom(cumulBurnMap, flammableMap, res = TRUE)
-
-    ## the mean annual cumulative burn map, and the burns it counts, to check against the fire sizes
-    list(rate = cumulBurnMap / (P(sim)$simTimes[2] - P(sim)$simTimes[1]),
-         total = sum(terra::values(cumulBurnMap, mat = FALSE), na.rm = TRUE))
-  })
-  mod$burnMapTotals <- vapply(burnReps, `[[`, numeric(1), "total")
-  burnMaps <- lapply(burnReps, `[[`, "rate") |>
-    terra::rast() |>
-    terra::app(sum, na.rm = TRUE)
-
-  meanAnnualCumulBurnMap <- burnMaps / length(mod$allReps)
+  burnMaps <- meanBurnMap(fbms, mod$allReps, flammableMap, P(sim)$simTimes[2] - P(sim)$simTimes[1])
+  mod$burnMapTotals <- burnMaps$burnTotals
+  meanAnnualCumulBurnMap <- burnMaps$map
+  rm(burnMaps)
 
   ## The cells both maps cover, so that the historic and simulated rates are means over the same
   ## cells: flammable, inside `studyArea`, with a fire return interval (see burnableCells()).
@@ -702,6 +687,45 @@ historicBurnMap <- function(firePolys, flammableMap, burnable, recordYears, fact
   if (length(recordYears)) out / length(recordYears) else out
 }
 
+## The mean annual cumulative burn map of the replicates, from their cumulative burn maps `files` (burns over
+## `nYears` years), on their grid; and the burns each map counts (`burnTotals`, named by `reps`), to check against
+## the fire sizes. Each map is added to a running sum as it is read (layerSum()), so one replicate's map is in
+## memory at a time; through 2.0.1.9004 every replicate's map was held, stacked, and summed by terra::app(sum).
+meanBurnMap <- function(files, reps, flammableMap, nYears) {
+  total <- NULL
+  burnTotals <- stats::setNames(numeric(length(files)), reps)
+  for (i in seq_along(files)) {
+    message(paste("Loading burn maps for rep", reps[i], "..."))
+
+    stopifnot(file.exists(files[i]))
+
+    cumulBurnMap <- terra::rast(files[i])
+
+    ## sanity check
+    terra::compareGeom(cumulBurnMap, flammableMap, res = TRUE)
+
+    burns <- terra::values(cumulBurnMap, mat = FALSE)
+    burnTotals[i] <- sum(burns, na.rm = TRUE)
+    total <- layerSum(total, burns / nYears)
+    if (i == 1L) grid <- cumulBurnMap
+  }
+  ## named as the stacked sum was, so the saved map is unchanged
+  list(map = terra::rast(grid, vals = total / length(files), names = "sum"), burnTotals = burnTotals)
+}
+
+## The running form of terra::app(<layers>, sum, na.rm = TRUE): `x` added to `total`, the sum of the layers
+## before it (NULL before the first), cell by cell. A cell takes `x` where `total` is NA, keeps `total` where `x`
+## is NA, and adds the two elsewhere, in layer order, as terra's sum does; NA where every layer is. One running
+## sum holds one map, where the stack of replicates held one per replicate.
+layerSum <- function(total, x) {
+  if (is.null(total)) return(x)
+  none <- is.na(total)
+  total[none] <- x[none]
+  both <- !none & !is.na(x)
+  total[both] <- total[both] + x[both]
+  total
+}
+
 ## `x` on the cells in `burnable` only: NA elsewhere, and 0 where `x` is NA inside them (no burn
 ## recorded is a burn rate of 0).
 onCells <- function(x, burnable) {
@@ -712,74 +736,38 @@ onCells <- function(x, burnable) {
 }
 
 FireSummaries <- function(sim) {
-  pad <- padYears(P(sim)$simTimes)
-
   studyAreaName <- P(sim)$.studyAreaName
 
   ## the replicate of each directory (InitMulti() names `repDirs` by it); each replicate's fire sizes are
   ## read from its own directory and take its replicate from there (SpaDES.core::tagReplicate()), not
   ## from what the single-mode run guessed
   repIDs <- as.integer(names(mod$repDirs))
+  readRep <- repFireSizesReader(mod$repDirs, repIDs, mod$useOutputs, mod$outputFiles)
 
-  if (mod$useOutputs) {
-    ## registerOutputs() records the CSV; the parquet partition is not registered, so
-    ## outputs(sim) is what drives this arm.
-    f_csvs <- repFiles(mod$repDirs, "burnSummaries_fireSizes.csv", mod$outputFiles)
-    parts <- Map(function(f_fireSizes, id) {
-      stopifnot(file.exists(f_fireSizes))
-      tagReplicate(data.table::fread(f_fireSizes), id, col = "rep", source = f_fireSizes)
-    }, f_csvs, repIDs)
-  } else {
-    ## each replicate's fire-size parquet partition; open_burn_dataset() gives NULL for a replicate
-    ## with no fires (write_burn_parquet() skips an empty table) or no output
-    roots <- file.path(mod$repDirs, "burnSummaries_fireSizes")
-    parts <- Map(function(root, id) {
-      ds <- fireregimetools::open_burn_dataset(root)
-      if (!is.null(ds)) {
-        tagReplicate(data.table::as.data.table(dplyr::collect(ds)), id, col = "rep", source = root)
-      }
-    }, roots, repIDs)
-  }
-  parts <- Filter(Negate(is.null), unname(parts))
-  sim$fireSizes <- if (length(parts) == 0L) {
-    ## No replicate had a fire, so none wrote a parquet and there is no schema to read. A table with
-    ## no columns wrote an empty CSV and stopped plotFun() at `simArea`, so give it the columns and
-    ## types a replicate with LandMine fires reads back: create_fireSizes' columns, plus the
-    ## parquet's `replicate`.
-    data.table::data.table(
-      simArea = character(0),
-      rep = integer(0),
-      year = character(0),
-      simSize = integer(0),
-      expSize = integer(0),
-      fireID = integer(0),
-      attempt = integer(0),
-      targetSize = numeric(0),
-      replicate = integer(0)
-    )
-  } else {
-    data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
-  }
-  checkFireYears(sim$fireSizes$year)
+  ## One replicate's fire sizes in memory at a time, so memory does not grow with the number of fires. The
+  ## first pass reads, checks and summarises each replicate: its fire regime row, its fires per block, the sum
+  ## of its fire sizes and the counts of its fires by size the figures are drawn from. The second writes them
+  ## to one CSV. The fire regime and the fires per block are counted in fires, not in the rows of the fire
+  ## sizes: LandMine records some fires as several rows (firesFromPieces()).
+  pixelHa <- prod(mod$pixelSize) / 10^4
+  byRep <- summariseReplicates(readRep, repIDs, P(sim)$simTimes,
+                               resolveRegimePeriod(P(sim)$regimePeriod, P(sim)$simTimes),
+                               P(sim)$summaryInterval, pixelHa, studyAreaName)
   ## each replicate's fire sizes against its burn map; the tables use the one, the maps the other
-  checkBurnTotals(sim$fireSizes, stats::setNames(mod$burnMapTotals, repIDs))
+  checkBurnTotals(byRep$fireTotals, stats::setNames(mod$burnMapTotals, repIDs))
 
   f_out <- file.path(outputPath(sim), paste0("burnSummaries_fireSizes_allReps.csv"))
-  data.table::fwrite(sim$fireSizes, f_out)
+  writeAllReps(readRep, length(repIDs), byRep$columns, f_out)
 
   ## TODO: add this file to list of outputs
   sim <- registerOutputs(f_out, sim)
 
-  ## the fire regime per replicate and observed, and the fire per block of `summaryInterval` years, counted
-  ## in fires, not in the rows of `fireSizes`: LandMine records some fires as several rows (firesFromPieces())
-  mod$fires <- firesFromPieces(sim$fireSizes)
-  pixelHa <- prod(mod$pixelSize) / 10^4
+  mod$fireSizeCounts <- byRep$sizeCounts
   mod$fireRegime <- rbind(
-    simulatedFireRegime(mod$fires, repIDs, P(sim)$simTimes, pixelHa,
-                        resolveRegimePeriod(P(sim)$regimePeriod, P(sim)$simTimes)),
+    byRep$regime,
     observedFireRegime(mod$firePolys, mod$meanAnnualCumulBurnMapHistoric, mod$burnableMap, mod$recordYears)
   )
-  mod$fireBlocks <- fireBlockTable(mod$fires, repIDs, P(sim)$simTimes, P(sim)$summaryInterval, pixelHa)
+  mod$fireBlocks <- byRep$blocks
   for (x in c("fireRegime", "fireBlocks")) {
     f <- file.path(outputPath(sim), paste0("burnSummaries_", x, ".csv"))
     data.table::fwrite(mod[[x]], f)
@@ -787,6 +775,118 @@ FireSummaries <- function(sim) {
   }
 
   return(invisible(sim))
+}
+
+## A function of `i` that reads the fire sizes of replicate `reps[i]` from its directory, `repDirs[i]`, tagged with
+## that replicate (SpaDES.core::tagReplicate()), as a data.table: the CSV `outputFiles` lists when `useOutputs`, else
+## the parquet partition. NULL for a replicate with no partition: one with no fires (write_burn_parquet() skips an
+## empty table) or no output.
+repFireSizesReader <- function(repDirs, reps, useOutputs, outputFiles) {
+  if (useOutputs) {
+    ## registerOutputs() records the CSV; the parquet partition is not registered, so
+    ## outputs(sim) is what drives this arm.
+    files <- repFiles(repDirs, "burnSummaries_fireSizes.csv", outputFiles)
+    stopifnot(all(file.exists(files)))
+    function(i) tagReplicate(data.table::fread(files[i]), reps[i], col = "rep", source = files[i])
+  } else {
+    roots <- file.path(repDirs, "burnSummaries_fireSizes")
+    function(i) {
+      ds <- fireregimetools::open_burn_dataset(roots[i])
+      if (!is.null(ds)) {
+        tagReplicate(data.table::as.data.table(dplyr::collect(ds)), reps[i], col = "rep", source = roots[i])
+      }
+    }
+  }
+}
+
+## The fire sizes of multi mode when no replicate had a fire: none wrote a parquet, so there is no schema to read. A
+## table with no columns wrote an empty CSV and stopped plotFun() at `simArea`, so this has the columns and types a
+## replicate with LandMine fires reads back: create_fireSizes' columns, plus the parquet's `replicate`.
+emptyFireSizes <- function() {
+  data.table::data.table(
+    simArea = character(0),
+    rep = integer(0),
+    year = character(0),
+    simSize = integer(0),
+    expSize = integer(0),
+    fireID = integer(0),
+    attempt = integer(0),
+    targetSize = numeric(0),
+    replicate = integer(0)
+  )
+}
+
+## The first pass of FireSummaries(): the fire sizes of each replicate, `readRep(i)` for replicate `reps[i]`, are
+## read, checked (checkFireYears()) and summarised, then dropped, so one replicate's fires are in memory at a time.
+## Returns, over all replicates:
+## - `regime`: the simulated fire regime, one row per replicate (simulatedFireRegime());
+## - `blocks`: the fire per block of `blockYears` years (fireBlockTable()); each replicate's table has 0 in the
+##   other replicates' rows, so the tables are summed;
+## - `fireTotals`: the sum of each replicate's fire sizes (`rep`, `simSize`), for checkBurnTotals();
+## - `sizeCounts`: the fires the figures draw, counted by size (fireSizeCounts());
+## - `columns`: each replicate's table with no rows, for writeAllReps().
+## `year` is made a number once per replicate, after firesFromPieces() has grouped by it.
+summariseReplicates <- function(readRep, reps, simTimes, period, blockYears, pixelHa, studyAreaName) {
+  noFires <- data.frame(rep = integer(0), year = numeric(0), simSize = numeric(0))
+  regime <- vector("list", length(reps))
+  blocks <- fireBlockTable(noFires, reps, simTimes, blockYears, pixelHa)
+  fireTotals <- list(data.frame(rep = integer(0), simSize = numeric(0)))
+  columns <- list()
+  sizeCounts <- fireSizeCounts(firesFromPieces(emptyFireSizes()), studyAreaName)
+  for (i in seq_along(reps)) {
+    part <- readRep(i)
+    if (is.null(part)) {
+      regime[[i]] <- simulatedFireRegime(noFires, reps[i], simTimes, pixelHa, period)
+      next
+    }
+    checkFireYears(part$year)
+    columns[[length(columns) + 1L]] <- part[0L]
+    fireTotals[[length(fireTotals) + 1L]] <- data.frame(rep = reps[i],
+                                                        simSize = sum(as.numeric(part$simSize), na.rm = TRUE))
+    fires <- firesFromPieces(part, copy = FALSE) ## converts the columns of `part`, which is not used again
+    rm(part)
+    data.table::set(fires, j = "year", value = as.numeric(fires$year))
+    regime[[i]] <- simulatedFireRegime(fires, reps[i], simTimes, pixelHa, period)
+    b <- fireBlockTable(fires, reps, simTimes, blockYears, pixelHa)
+    blocks$nFires <- blocks$nFires + b$nFires
+    blocks$areaBurnedHa <- blocks$areaBurnedHa + b$areaBurnedHa
+    sizeCounts <- fireSizeCounts(fires, studyAreaName, sizeCounts)
+    rm(fires)
+  }
+  list(regime = do.call(rbind, regime), blocks = blocks, fireTotals = do.call(rbind, fireTotals),
+       sizeCounts = sizeCounts, columns = columns)
+}
+
+## The second pass of FireSummaries(): the fire sizes of every replicate in one CSV, `file`, appended a replicate at a
+## time. `columns` holds each replicate's table with no rows (summariseReplicates()). Bound together, they have the
+## columns, in order and type, of the replicates' tables bound by data.table::rbindlist(fill = TRUE), as multi mode
+## bound them through 2.0.1.9004; a replicate whose columns differ is bound to them before it is written. So the file
+## is the one data.table::fwrite() wrote of the bound table. With no replicate, the columns of emptyFireSizes().
+writeAllReps <- function(readRep, nReps, columns, file) {
+  header <- if (length(columns)) data.table::rbindlist(columns, use.names = TRUE, fill = TRUE) else emptyFireSizes()
+  data.table::fwrite(header, file)
+  for (i in seq_len(nReps)) {
+    part <- readRep(i)
+    if (is.null(part) || nrow(part) == 0L) next
+    if (!identical(lapply(part, class), lapply(header, class))) {
+      part <- data.table::rbindlist(list(header, part), use.names = TRUE, fill = TRUE)
+    }
+    data.table::fwrite(part, file, append = TRUE, col.names = FALSE)
+  }
+  invisible(file)
+}
+
+## The fires plotFun() draws -- those of the study area with a simulated or a target size above 0 -- counted by
+## (`targetSize`, `simSize`), with how many of them have an `expSize` (`nExpSize`); added to `counts` when given.
+## Sizes are whole cell counts, so a few tens of thousands of pairs stand for tens of millions of fires, and the
+## histograms (their bins and medians), the hex bins and the regression line drawn from the counts are those of the
+## fires.
+fireSizeCounts <- function(fires, studyAreaName, counts = NULL) {
+  new <- fires[simArea == studyAreaName & (simSize > 0 | targetSize > 0),
+               list(N = .N, nExpSize = sum(!is.na(expSize))), by = c("targetSize", "simSize")]
+  if (is.null(counts)) return(new)
+  data.table::rbindlist(list(counts, new), use.names = TRUE)[
+    , list(N = sum(N), nExpSize = sum(nExpSize)), by = c("targetSize", "simSize")]
 }
 
 ## Stops when a fire-size year is not a number: as.numeric() would make it NA, and the fire would drop out of
@@ -805,12 +905,12 @@ checkFireYears <- function(year) {
 ## (`burnMapTotals`, named by replicate), which adds 1 to a cell each time it burns. They agree when the fire
 ## model's fire table and burn map describe the same fires. Where they differ, a warning of class
 ## `burnSummariesBurnTotals` names the replicates: the tables use the fire sizes and the maps the burn map, so
-## the two would describe different fires. Returns both totals per replicate.
+## the two would describe different fires. Returns both totals per replicate. One pass over `fireSizes`, which
+## multi mode gives as one row per replicate, the sum of its fire sizes (summariseReplicates()).
 checkBurnTotals <- function(fireSizes, burnMapTotals) {
   reps <- as.integer(names(burnMapTotals))
-  fromFires <- vapply(reps, function(r) {
-    sum(as.numeric(fireSizes$simSize[fireSizes$rep %in% r]), na.rm = TRUE)
-  }, numeric(1))
+  fromFires <- repGroups(as.numeric(fireSizes$simSize), fireSizes$rep, reps) |>
+    vapply(sum, numeric(1), na.rm = TRUE, USE.NAMES = FALSE)
   out <- data.frame(rep = reps, fireSizes = fromFires, burnMap = unname(as.numeric(burnMapTotals)))
   bad <- out[out$fireSizes != out$burnMap, ]
   if (nrow(bad)) {
@@ -842,9 +942,18 @@ checkMetreGrid <- function(r) {
 ## year, so (rep, year, fireID) identifies one fire, and its pieces need not be contiguous. Those rows
 ## are summed into one fire (`simSize`, `expSize`), keeping `targetSize`, with `nPieces` rows. A row
 ## with no `fireID` (scfm, fireSense, LandMine before 1.0.13) is one fire. Fires of size 0 are kept;
-## the tables leave them out.
-firesFromPieces <- function(fireSizes) {
-  dt <- data.table::copy(data.table::as.data.table(fireSizes)) ## the columns are converted below, by reference
+## the tables leave them out. With `copy = FALSE` a data.table `fireSizes` is not copied first: its columns are
+## converted and any missing one added, in place, for a caller that does not use it again.
+firesFromPieces <- function(fireSizes, copy = TRUE) {
+  ## the columns are converted below, by reference: on a copy unless `copy` is FALSE (as.data.table() copies a
+  ## data.frame, and a data.table too)
+  dt <- if (!data.table::is.data.table(fireSizes)) {
+    data.table::as.data.table(fireSizes)
+  } else if (isTRUE(copy)) {
+    data.table::copy(fireSizes)
+  } else {
+    fireSizes
+  }
   for (col in c("fireID", "targetSize", "expSize")) {
     if (!col %in% names(dt)) data.table::set(dt, j = col, value = NA_real_)
   }
@@ -873,17 +982,25 @@ resolveRegimePeriod <- function(regimePeriod, simTimes) {
 ## `simTimes`, unless given (resolveRegimePeriod()); the simulated mean annual burn map is always the
 ## whole run. `fireSizes` has columns rep, year and simSize (cells). A fire's size is all the cells it
 ## burned: the table has no cell locations, so it cannot be cut to the burnable cells as the maps and the
-## observed row are.
+## observed row are. One pass over `fireSizes`; a fire with no replicate or no year counts for none.
 simulatedFireRegime <- function(fireSizes, reps, simTimes, pixelHa, period = simTimes) {
+  if (!length(reps)) return(NULL)
   nYears <- period[2] - period[1]
-  inPeriod <- as.numeric(fireSizes$year) > period[1] & as.numeric(fireSizes$year) <= period[2]
-  do.call(rbind, lapply(reps, function(r) {
-    s <- as.numeric(fireSizes$simSize[fireSizes$rep == r & inPeriod])
-    s <- s[s > 0]
-    data.frame(source = "simulated", rep = r, firstYear = period[1], lastYear = period[2],
-               nFires = length(s), areaBurnedHaPerYear = sum(s) * pixelHa / nYears,
-               largestFireHa = if (length(s)) max(s) * pixelHa else 0)
-  }))
+  yr <- as.numeric(fireSizes$year)
+  inPeriod <- which(yr > period[1] & yr <= period[2])
+  s <- repGroups(as.numeric(fireSizes$simSize[inPeriod]), fireSizes$rep[inPeriod], reps) |>
+    lapply(function(x) x[x > 0])
+  data.frame(source = "simulated", rep = reps, firstYear = period[1], lastYear = period[2],
+             nFires = vapply(s, length, integer(1)),
+             areaBurnedHaPerYear = vapply(s, sum, numeric(1)) * pixelHa / nYears,
+             largestFireHa = vapply(s, function(x) if (length(x)) max(x) * pixelHa else 0, numeric(1)))
+}
+
+## `x` split by replicate: element `i` holds the values of `x` whose `rep` is `reps[i]`, in their order, and is empty
+## for a replicate with none. One pass, where a subset per replicate scanned every row once per replicate.
+repGroups <- function(x, rep, reps) {
+  u <- unique(reps)
+  unname(split(x, factor(match(rep, u), levels = seq_along(u)))[match(reps, u)])
 }
 
 ## The observed fire regime over the same land as the simulated one: area burned per year from the historic
@@ -998,6 +1115,99 @@ cumulBurnMapPlots <- function(historic, simulated, studyAreaName, use_palette = 
     patchwork::plot_layout(guides = "collect")
 }
 
+## The fire-size figures of multi mode, from `counts`, the fires counted by size (fireSizeCounts()); sizes in ha at
+## `pixelSizeHa` per cell. `histSim` and `histExp`: the number and median size of fires per log-size bin, of simulated
+## and of expected (target) sizes; `expVsSim` and `expVsSimHex`: target against simulated size, as a regression line
+## (lmLine()) and as hex bins. Each is NULL when not drawn. Drawn from the counts, they are the figures of the fires:
+## a histogram from counts of each size (fire_size_histogram(count_col =)), hex bins weighted by those counts, and the
+## least-squares line of the fires.
+fireSizePlots <- function(counts, pixelSizeHa, studyAreaName) {
+  out <- list(histSim = NULL, histExp = NULL, expVsSim = NULL, expVsSimHex = NULL)
+
+  ## LandMine draws a target size for each fire (`targetSize`, LandMine >= 1.0.13); scfm and fireSense set
+  ## none. LandMine's `expSize` (its `maxSize`) is not used as the expected size: its reburns rewrite it to
+  ## what burned, so it equals `simSize` by construction and the plots could show no shortfall.
+  fireModelUsesTargetSize <- isFALSE(all(is.na(counts$targetSize)))
+
+  if (!isTRUE(fireModelUsesTargetSize) && any(counts$nExpSize > 0)) {
+    message("no target fire sizes (`targetSize`, LandMine >= 1.0.13); skipping the expected fire-size plots")
+  }
+
+  ## fire-size distribution (per Dave's email / Eliot): number of fires per log-size bin, with the
+  ## median log fire size per bin overlaid on a secondary axis. fireregimetools::fire_size_histogram()
+  ## takes raw sizes (ha) and logs internally, replacing the bespoke hist() + stat_summary_bin() code.
+  simSizes <- counts[, list(n = sum(N)), by = "simSize"][, simSizeHa := simSize * pixelSizeHa]
+  out$histSim <- fireregimetools::fire_size_histogram(
+    simSizes,
+    size_col = "simSizeHa",
+    size_unit = "ha",
+    title = paste("Total simulated number and size of fires in", studyAreaName),
+    count_col = "n"
+  )
+
+  if (isTRUE(fireModelUsesTargetSize)) {
+    expSizes <- counts[, list(n = sum(N)), by = "targetSize"][, expSizeHa := targetSize * pixelSizeHa]
+    out$histExp <- fireregimetools::fire_size_histogram(
+      expSizes,
+      size_col = "expSizeHa",
+      size_unit = "ha",
+      title = paste("Total expected number and size of fires in", studyAreaName),
+      count_col = "n"
+    )
+
+    ## exp vs sim fire sizes
+    sizes <- counts[, list(expSizeHa = targetSize * pixelSizeHa, simSizeHa = simSize * pixelSizeHa, n = N)]
+    out$expVsSim <- ggplot2::ggplot(lmLine(sizes$expSizeHa, sizes$simSizeHa, sizes$n),
+                                    ggplot2::aes(x = x, y = y, ymin = ymin, ymax = ymax)) +
+      ggplot2::geom_smooth(stat = "identity") +
+      ggplot2::scale_x_continuous(limits = c(0, NA)) +
+      ggplot2::scale_y_continuous(limits = c(0, NA)) +
+      ggplot2::xlab("Expected fire size (ha)") +
+      ggplot2::ylab("Simulated fire size (ha)") +
+      ggplot2::ggtitle(paste("Expected vs. simulated fire sizes in", studyAreaName)) +
+      ggplot2::theme_bw() +
+      ggplot2::geom_abline(slope = 1, lty = "dotted")
+
+    out$expVsSimHex <- ggplot2::ggplot(sizes, ggplot2::aes(x = expSizeHa, y = simSizeHa, weight = n)) +
+      ggplot2::geom_hex(bins = 50) +
+      ggplot2::xlab("Expected fire size (ha)") +
+      ggplot2::ylab("Simulated fire size (ha)") +
+      ggplot2::ggtitle(paste("Expected vs. simulated fire sizes in", studyAreaName)) +
+      ggplot2::theme_bw() +
+      ggplot2::geom_abline(slope = 1, lty = "dotted")
+  }
+  out
+}
+
+## The least-squares line of `y` on `x`, with its 95% confidence band, as ggplot2::geom_smooth(method = lm) draws it
+## through one point per fire, from points (`x`, `y`) that stand for `n` fires each: predict.lm()'s fit, standard
+## error and confidence interval at the `npoints` evenly spaced values from the smallest to the largest `x` at which
+## geom_smooth() predicts. The fit is from the fires' means and the sums of squares about them, so it is lm()'s to
+## rounding. Points whose `x` or `y` is not finite are left out, as geom_smooth() leaves them out, and with fewer than
+## two values of `x` there is no line (no rows), as geom_smooth() draws none.
+lmLine <- function(x, y, n, npoints = 80, level = 0.95) {
+  ok <- is.finite(x) & is.finite(y) & n > 0
+  x <- x[ok]
+  y <- y[ok]
+  n <- as.numeric(n[ok])
+  if (length(unique(x)) < 2L) {
+    return(data.frame(x = numeric(0), y = numeric(0), ymin = numeric(0), ymax = numeric(0), se = numeric(0)))
+  }
+  nFires <- sum(n)
+  mx <- sum(n * x) / nFires
+  my <- sum(n * y) / nFires
+  sxx <- sum(n * (x - mx)^2)
+  slope <- sum(n * (x - mx) * (y - my)) / sxx
+  intercept <- my - slope * mx
+  df <- nFires - 2
+  s2 <- sum(n * (y - intercept - slope * x)^2) / df ## residual variance
+  xs <- seq(min(x), max(x), length.out = npoints)
+  fit <- intercept + slope * xs
+  se <- sqrt(s2 * (1 / nFires + (xs - mx)^2 / sxx))
+  half <- stats::qt((1 + level) / 2, df) * se
+  data.frame(x = xs, y = fit, ymin = fit - half, ymax = fit + half, se = se)
+}
+
 ### template for plot events
 plotFun <- function(sim) {
   # ! ----- EDIT BELOW ----- ! #
@@ -1027,89 +1237,36 @@ plotFun <- function(sim) {
     types = P(sim)$.plots, ggsaveArgs = list(width = 8, height = 6, units = "in")
   )
 
-  ## fire size histograms w/ median fire sizes
-  pixelSizeHa <- prod(mod$pixelSize) / 10^4
-
-  ## one row per fire, its pieces summed (firesFromPieces())
-  subsetDT <- mod$fires[simArea == studyAreaName & (simSize > 0 | targetSize > 0), ]
-
-  ## LandMine draws a target size for each fire (`targetSize`, LandMine >= 1.0.13); scfm and fireSense set
-  ## none. LandMine's `expSize` (its `maxSize`) is not used as the expected size: its reburns rewrite it to
-  ## what burned, so it equals `simSize` by construction and the plots could show no shortfall.
-  fireModelUsesTargetSize <- isFALSE(all(is.na(subsetDT$targetSize)))
-
-  if (isTRUE(fireModelUsesTargetSize)) {
-    subsetDT[, expSizeHa := targetSize * pixelSizeHa]
-  } else if (isFALSE(all(is.na(subsetDT$expSize)))) {
-    message("no target fire sizes (`targetSize`, LandMine >= 1.0.13); skipping the expected fire-size plots")
-  }
-
-  subsetDT[, simSizeHa := simSize * pixelSizeHa]
-
-  ## fire-size distribution (per Dave's email / Eliot): number of fires per log-size bin, with the
-  ## median log fire size per bin overlaid on a secondary axis. fireregimetools::fire_size_histogram()
-  ## takes raw sizes (ha) and logs internally, replacing the bespoke hist() + stat_summary_bin() code.
-  ggHistSim <- fireregimetools::fire_size_histogram(
-    subsetDT,
-    size_col = "simSizeHa",
-    size_unit = "ha",
-    title = paste("Total simulated number and size of fires in", studyAreaName)
-  )
-
-  if (isTRUE(fireModelUsesTargetSize)) {
-    ggHistExp <- fireregimetools::fire_size_histogram(
-      subsetDT,
-      size_col = "expSizeHa",
-      size_unit = "ha",
-      title = paste("Total expected number and size of fires in", studyAreaName)
-    )
-  }
+  ## fire size histograms w/ median fire sizes, and expected against simulated fire sizes, drawn from the counts
+  ## of fires by size (fireSizeCounts())
+  gg <- fireSizePlots(mod$fireSizeCounts, prod(mod$pixelSize) / 10^4, studyAreaName)
 
   ## fire_size_histogram() returns NULL when no fire has a positive size (e.g. every replicate
   ## was fire-free), so there is no histogram to save; skip it, as the expected-size plots are
   ## skipped for a fire model without target sizes.
   if ("png" %in% P(sim)$.plots) {
-    if (isTRUE(fireModelUsesTargetSize) && !is.null(ggHistExp)) {
+    if (!is.null(gg$histExp)) {
       fggHistExp <- file.path(figurePath(sim), "expected_number_size_fires.png")
-      ggplot2::ggsave(fggHistExp, ggHistExp, height = 10, width = 10, device = ragg::agg_png)
+      ggplot2::ggsave(fggHistExp, gg$histExp, height = 10, width = 10, device = ragg::agg_png)
       sim <- registerOutputs(fggHistExp, sim)
     }
 
-    if (is.null(ggHistSim)) {
+    if (is.null(gg$histSim)) {
       message("no simulated fires in ", studyAreaName, "; skipping the fire-size histogram")
     } else {
       fggHistSim <- file.path(figurePath(sim), "simulated_number_size_fires.png")
-      ggplot2::ggsave(fggHistSim, ggHistSim, height = 10, width = 10, device = ragg::agg_png)
+      ggplot2::ggsave(fggHistSim, gg$histSim, height = 10, width = 10, device = ragg::agg_png)
       sim <- registerOutputs(fggHistSim, sim)
     }
   }
 
-  if (isTRUE(fireModelUsesTargetSize)) {
-    ## exp vs sim fire sizes
-    ggExpVsSim <- ggplot2::ggplot(subsetDT, ggplot2::aes(x = expSizeHa, y = simSizeHa)) +
-      ggplot2::geom_smooth(method = lm) +
-      ggplot2::scale_x_continuous(limits = c(0, NA)) +
-      ggplot2::scale_y_continuous(limits = c(0, NA)) +
-      ggplot2::xlab("Expected fire size (ha)") +
-      ggplot2::ylab("Simulated fire size (ha)") +
-      ggplot2::ggtitle(paste("Expected vs. simulated fire sizes in", studyAreaName)) +
-      ggplot2::theme_bw() +
-      ggplot2::geom_abline(slope = 1, lty = "dotted")
-
-    ggExpVsSimHex <- ggplot2::ggplot(subsetDT, ggplot2::aes(x = expSizeHa, y = simSizeHa)) +
-      ggplot2::geom_hex(bins = 50) +
-      ggplot2::xlab("Expected fire size (ha)") +
-      ggplot2::ylab("Simulated fire size (ha)") +
-      ggplot2::ggtitle(paste("Expected vs. simulated fire sizes in", studyAreaName)) +
-      ggplot2::theme_bw() +
-      ggplot2::geom_abline(slope = 1, lty = "dotted")
-
+  if (!is.null(gg$expVsSim)) {
     if ("png" %in% P(sim)$.plots) {
       ## NOTE: keep 1:1 aspect ratio on these plots
       fggExpVsSim <- file.path(figurePath(sim), "exp_vs_sim_fire_sizes.png")
       ggplot2::ggsave(
         filename = fggExpVsSim,
-        plot = ggExpVsSim,
+        plot = gg$expVsSim,
         height = 10,
         width = 10,
         device = ragg::agg_png
@@ -1119,7 +1276,7 @@ plotFun <- function(sim) {
       fggExpVsSimHex <- file.path(figurePath(sim), "exp_vs_sim_fire_sizes_hex.png")
       ggplot2::ggsave(
         filename = fggExpVsSimHex,
-        plot = ggExpVsSimHex,
+        plot = gg$expVsSimHex,
         height = 10,
         width = 10,
         device = ragg::agg_png
