@@ -1,7 +1,7 @@
 ---
 title: "burnSummaries Manual"
-subtitle: "v.2.0.1.9003"
-date: "Last updated: 2026-12-11"
+subtitle: "v.2.0.1.9004"
+date: "Last updated: 2026-12-12"
 output:
   bookdown::html_document2:
     toc: true
@@ -27,7 +27,7 @@ always_allow_html: true
 
 (ref:percent) %
 
-[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/burnSummaries/commit/a3a6f6c1d5ca452c58601d7dc79e4e489f556287)
+[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/burnSummaries/commit/af05a963b01aa763e24ba1e4ca26c1da21bd7ae1)
 
 [![Issues-badge](figures/issuesBadge.png)](https://github.com/PredictiveEcology/burnSummaries/issues)
 
