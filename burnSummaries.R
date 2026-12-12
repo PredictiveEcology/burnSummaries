@@ -7,7 +7,7 @@ defineModule(sim, list(
            comment = c(ORCID = "0000-0001-7146-8135"))
   ),
   childModules = character(0),
-  version = list(burnSummaries = "1.1.0.9009"),
+  version = list(burnSummaries = "2.0.1.9004"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -22,13 +22,20 @@ defineModule(sim, list(
   ## fireregimetools uses libarchive for extraction when it is installed, which handles the zip64
   ## archives R's internal unzip cannot -- so keep it available.
   reqdPkgs = list("archive", "data.table", "dplyr", "httr2", "PredictiveEcology/LandR@development",
-                  ## filter_fire_records(): the observed fires of `fireCauses`, without prescribed burns (9012)
-                  "FOR-CAST/fireregimetools@main (>= 0.1.0.9012)",
+                  ## prepInputsStandAgeMap(), which LandR re-exports, lives here: named so that a change
+                  ## to it alone re-runs this module where a pipeline fingerprints modules by reqdPkgs
+                  "PredictiveEcology/forestInputs@development (>= 0.0.1.9005)",
+                  ## filter_fire_records(): the observed fires of `fireCauses`, without prescribed burns (9012);
+                  ## 0.1.2: documents that load_nbac_polys() keeps NFIREID, which groups split NBAC fires
+                  "FOR-CAST/fireregimetools@main (>= 0.1.2.9001)",
                   "ggplot2", "ggspatial", "googledrive", "patchwork",
-                  "reproducible", "sf",
-                  ## dirnamesFromSet() (bare-number replicate folders), resolveSimYears(), padYears()
-                  "PredictiveEcology/SpaDES.core@development (>= 3.2.1.9057)",
-                  "stringr", "terra", "tidyterra"),
+                  "ragg", "reproducible", "sf",
+                  ## dirnamesFromSet() (bare-number replicate folders), resolveSimYears(), padYears();
+                  ## 3.2.1.9077: dirnamesFromSet() named by replicate id, repFiles(), tagReplicate()
+                  "PredictiveEcology/SpaDES.core@development (>= 3.2.1.9077)",
+                  ## repair_geoms(): supplied fire polygons are repaired as fireregimetools repairs the download
+                  "FOR-CAST/spatialutils@main",
+                  "terra", "tidyterra"),
   parameters = bindrows(
     defineParameter("dataYear", "numeric", 2020, NA, NA,
                     "data year for the SCANFI stand-age inputs used to seed rstTimeSinceFire (single mode)"),
@@ -88,6 +95,10 @@ defineModule(sim, list(
                     "Human-readable name for the study area used - e.g., a hash of the study",
                     "area obtained using `reproducible::studyAreaName()`"),
     ## .seed is optional: `list('init' = 123)` will `set.seed(123)` for the `init` event only.
+    defineParameter(".rep", "integer", NA_integer_, NA, NA,
+                    paste("(single mode) the replicate this run is; `setupProject()` sets it from",
+                          "`.globals$.rep`. `NA` (the default): `reps` when it names one replicate, else",
+                          "the last `repNN` folder of `outputPath`.")),
     defineParameter(".seed", "list", list(), NA, NA,
                     "Named list of seeds to use for each event (names)."),
     defineParameter(".useCache", "logical", FALSE, NA, NA,
@@ -101,8 +112,9 @@ defineModule(sim, list(
                               "One of `burnSummary` or `fireSizes` is required in single mode.")),
     expectsInput("firePolys", "list", sourceURL = NA,
                  desc = paste("Optional, multi mode. List of `SpatVector` polygons of observed fires,",
-                              "each with a `YEAR` column. If not supplied, NBAC perimeters",
-                              "(with NFDB backfill) are downloaded.")),
+                              "each with a `YEAR` column. Polygons that share an `NFIREID` (NBAC's fire ID)",
+                              "in a year are one fire; without that column each polygon is one fire.",
+                              "If not supplied, NBAC perimeters (with NFDB backfill) are downloaded.")),
     expectsInput("fireReturnInterval", "SpatRaster",
                  desc = paste("Fire return interval (years), on the grid of the saved `flammableMap`;",
                               "LandMine's input of that name. Multi mode, optional: both burn maps are",
@@ -142,7 +154,7 @@ defineModule(sim, list(
 ## event types
 #   - type `init` is required for initialization
 
-doEvent.burnSummaries = function(sim, eventTime, eventType) {
+doEvent.burnSummaries <- function(sim, eventTime, eventType) {
   switch(
     eventType,
     init = {
@@ -186,23 +198,13 @@ doEvent.burnSummaries = function(sim, eventTime, eventType) {
       }
     },
     update_tsf = {
-      sim$rstTimeSinceFire[] <- as.integer(sim$rstTimeSinceFire[]) + as.integer(P(sim)$fireTimestep) ## preserves NAs
-      sim$rstTimeSinceFire[which(sim$rstCurrentBurn[] == 1)] <- 0L
+      sim$rstTimeSinceFire[] <- updateTimeSinceFire(sim$rstTimeSinceFire[], sim$rstCurrentBurn[], P(sim)$fireTimestep)
 
       ## schedule next event, after the fire model's burn (see init)
       sim <- scheduleEvent(sim, time(sim) + P(sim)$fireTimestep, "burnSummaries", "update_tsf", 8)
     },
     create_fireSizes = {
-      ## try to guess the replicate being run
-      if (length(P(sim)$reps) == 1) {
-        repID <- P(sim)$reps
-      } else if (grepl("rep", outputPath(sim))) {
-        repID <- stringr::str_extract(outputPath(sim), "rep[0-9].*") |>
-          stringr::str_remove("rep") |>
-          as.integer()
-      } else {
-        repID <- NA_integer_
-      }
+      repID <- repIDFromRun(P(sim)$.rep, P(sim)$reps, outputPath(sim))
       if (!is.null(sim[["burnSummary"]])) {
         fs <- copy(sim[["burnSummary"]])
         fs[, `:=`(
@@ -284,6 +286,42 @@ doEvent.burnSummaries = function(sim, eventTime, eventType) {
 }
 
 ## event functions ------------------------------------------------------------------
+
+#' The replicate a single-mode run writes
+#'
+#' The `.rep` parameter, which `setupProject()` sets; else `reps` when it names one replicate; else the
+#' number in the last component of `path` named `rep` and digits (`.../rep07/` and `.../rep07/out` give
+#' 7). Through 1.1.0.9010 the pattern ran from the first `rep` and a digit to the end of the path, so
+#' `.../rep07/out` gave `NA`.
+#'
+#' @param rep The `.rep` parameter.
+#' @param reps The `reps` parameter.
+#' @param path The run's `outputPath`.
+#'
+#' @return An integer; `NA` when none names a replicate.
+repIDFromRun <- function(rep, reps, path) {
+  if (length(rep) == 1L && !is.na(rep)) return(as.integer(rep))
+  if (length(reps) == 1L) return(as.integer(reps))
+  parts <- strsplit(gsub("\\\\", "/", path), "/", fixed = TRUE)[[1]]
+  hit <- grep("^rep[0-9]+$", parts, value = TRUE)
+  if (length(hit)) as.integer(sub("^rep", "", hit[length(hit)])) else NA_integer_
+}
+
+#' Time since fire one fire timestep later
+#'
+#' Every cell ages by `step` years, and the cells burned this timestep (`burned` 1) read 0. `NA` cells
+#' (not flammable) stay `NA`.
+#'
+#' @param tsf Time since fire, one value per cell.
+#' @param burned The timestep's burn, one value per cell: 1 burned, 0 or `NA` not.
+#' @param step The `fireTimestep` parameter, in years.
+#'
+#' @return An integer vector of time since fire.
+updateTimeSinceFire <- function(tsf, burned, step) {
+  tsf <- as.integer(tsf) + as.integer(step)
+  tsf[which(burned == 1)] <- 0L
+  tsf
+}
 
 #' Times at which to summarise: `summaryPeriod` is in simulation times, so these are too
 #'
@@ -369,11 +407,12 @@ InitMulti <- function(sim) {
   ## check for necessary output files -----------------------------------------------
   mod$useOutputs <- NROW(sim$outputsDF) > 0
   mod$outputFiles <- if (mod$useOutputs) unique(sim$outputsDF$file)
+  ## the replicate directories, named by replicate id: as they are named on disk (e.g. rep1 or rep01) from
+  ## `outputsDF`, else rep01, rep02, ... under outputPath(sim)
   mod$repDirs <- if (mod$useOutputs) {
-    ## the replicate directories as they are named on disk (e.g. rep1 or rep01)
     dirnamesFromSet(mod$outputFiles, P(sim)$reps, leafOnly = FALSE)
   } else {
-    file.path(outputPath(sim), sprintf("rep%02d", P(sim)$reps))
+    stats::setNames(file.path(outputPath(sim), sprintf("rep%02d", P(sim)$reps)), P(sim)$reps)
   }
   mod$allReps <- basename(mod$repDirs)
 
@@ -387,10 +426,11 @@ InitMulti <- function(sim) {
   stopifnot(file.exists(flm))
 
   flammableMap <- terra::rast(flm)
+  checkMetreGrid(flammableMap) ## areas below are cell counts times the cell size in m
   pixelSize <- terra::res(flammableMap) ## keep both x and y dimensions
 
   fbms <- repFiles(mod$repDirs, paste0("burnMap_year", pad$end, ".tif"), mod$outputFiles)
-  burnMaps <- Map(rep = mod$allReps, fbm = fbms, function(rep, fbm) {
+  burnReps <- Map(rep = mod$allReps, fbm = fbms, function(rep, fbm) {
     message(paste("Loading burn maps for rep", rep, "..."))
 
     stopifnot(file.exists(fbm))
@@ -400,9 +440,12 @@ InitMulti <- function(sim) {
     ## sanity check
     terra::compareGeom(cumulBurnMap, flammableMap, res = TRUE)
 
-    ## mean annual cumulative burn map
-    cumulBurnMap / (P(sim)$simTimes[2] - P(sim)$simTimes[1])
-  }) |>
+    ## the mean annual cumulative burn map, and the burns it counts, to check against the fire sizes
+    list(rate = cumulBurnMap / (P(sim)$simTimes[2] - P(sim)$simTimes[1]),
+         total = sum(terra::values(cumulBurnMap, mat = FALSE), na.rm = TRUE))
+  })
+  mod$burnMapTotals <- vapply(burnReps, `[[`, numeric(1), "total")
+  burnMaps <- lapply(burnReps, `[[`, "rate") |>
     terra::rast() |>
     terra::app(sum, na.rm = TRUE)
 
@@ -413,11 +456,14 @@ InitMulti <- function(sim) {
   burnable <- burnableCells(flammableMap, sim$studyArea, sim$fireReturnInterval)
 
   firePolys <- if (exists("firePolys", envir(sim))) {
-    ## polygons supplied on the simList: use them rather than re-fetching, projected and cropped to
-    ## the grid as the download is. rasterize() counts no cell of a polygon in another CRS, silently.
+    ## polygons supplied on the simList: use them rather than re-fetching, repaired, projected and
+    ## cropped to the grid as the download is. rasterize() counts no cell of a polygon in another CRS,
+    ## silently. An invalid polygon of no area rasterizes to no cell but extract() gives it cells, so
+    ## unrepaired it was in no map yet counted as a fire; repair_geoms() drops it.
     sim$firePolys |>
       tidyterra::bind_spat_rows() |>
-      tidyterra::mutate(YEAR = as.integer(YEAR)) |>
+      spatialutils::repair_geoms() |>
+      tidyterra::mutate(YEAR = suppressWarnings(as.integer(YEAR))) |> ## a YEAR that is no number is undated
       terra::project(terra::crs(flammableMap)) |>
       terra::crop(terra::ext(flammableMap)) |>
       fireregimetools::filter_fire_records(P(sim)$fireCauses, "nbac")
@@ -448,8 +494,10 @@ InitMulti <- function(sim) {
   ## the `historicYears` window, and no undated fire (`YEAR` 0, -9999 or missing; historicFirePolys()
   ## already drops these from the downloaded record, but supplied polygons may hold them)
   hy <- P(sim)$historicYears
+  undated <- sum(!(firePolys$YEAR > 0), na.rm = TRUE) + sum(is.na(firePolys$YEAR))
+  if (undated > 0L) message(sprintf("  %d fire polygon(s) with no year left out of the observed record", undated))
   firePolys <- firePolys[which(firePolys$YEAR > 0 & (anyNA(hy) | (firePolys$YEAR >= hy[1] & firePolys$YEAR <= hy[2]))), ]
-  recordYears <- historicRecordYears(firePolys, flammableMap, burnable, hy)
+  recordYears <- historicRecordYears(firePolys, hy)
   ## both maps at a cell of at least `minCellHa`; a burnable cell that no replicate burned has a rate of 0
   fact <- cellFactor(pixelSize, P(sim)$minCellHa)
   message(sprintf("  burn maps at %d x the %s m grid: cells of %s ha", fact, format(pixelSize[1]),
@@ -488,33 +536,21 @@ InitMulti <- function(sim) {
   return(invisible(sim))
 }
 
-## The file `fname` in each replicate directory. With `files` (the files listed in `outputsDF`),
-## the directory and file name must match exactly, so that `rep1` does not also pick up `rep10`'s
-## files; without it, the path is built from the directory.
-repFiles <- function(repDirs, fname, files = NULL) {
-  if (is.null(files)) {
-    return(file.path(repDirs, fname))
-  }
-  vapply(repDirs, function(d) {
-    f <- files[dirname(files) == d & basename(files) == fname]
-    if (length(f) != 1L) {
-      stop("expected one ", fname, " in ", d, " in outputsDF; found ", length(f))
-    }
-    f
-  }, character(1), USE.NAMES = FALSE)
-}
-
-## The historic fire record, with only a `YEAR` column: NBAC perimeters from `nbacStartYear` on, and
-## NFDB polygons for the years before it. The boundary is a fixed year, not the years NBAC has inside
+## The historic fire record, with columns `YEAR` and `NFIREID`: NBAC perimeters from `nbacStartYear` on,
+## and NFDB polygons for the years before it. The boundary is a fixed year, not the years NBAC has inside
 ## the study area: a year from 1972 on with no NBAC fire here is a year in which NBAC mapped none, and
 ## filling it from the NFDB would mix the two products. NFDB polygons with no year (`YEAR` -9999, 0
 ## or missing) are dropped. Prescribed burns are dropped from both, and with `fireCauses`, fires of
-## other causes (fireregimetools::filter_fire_records()).
+## other causes (fireregimetools::filter_fire_records()). `NFIREID` is NBAC's fire ID, which the
+## pieces of a fire split at a jurisdiction boundary share in a year (observedFireCells()); it is NA
+## for the NFDB polygons, which have no such ID, and for an NBAC record without the column.
 historicFirePolys <- function(nbac, nfdb, nbacStartYear, fireCauses = NULL) {
-  nbac <- fireregimetools::filter_fire_records(nbac[which(nbac$YEAR >= nbacStartYear), ], fireCauses, "nbac")[, "YEAR"]
+  nbac <- fireregimetools::filter_fire_records(nbac[which(nbac$YEAR >= nbacStartYear), ], fireCauses, "nbac") |>
+    yearAndFireID()
   nDated <- sum(nfdb$YEAR > 0, na.rm = TRUE)
   before <- nfdb[which(nfdb$YEAR > 0 & nfdb$YEAR < nbacStartYear), ]
-  backfill <- fireregimetools::filter_fire_records(before, fireCauses, "nfdb")[, "YEAR"]
+  backfill <- fireregimetools::filter_fire_records(before, fireCauses, "nfdb") |>
+    yearAndFireID(nfireid = FALSE)
 
   years <- sort(unique(backfill$YEAR))
   message(sprintf(
@@ -535,6 +571,13 @@ historicFirePolys <- function(nbac, nfdb, nbacStartYear, fireCauses = NULL) {
   } else {
     tidyterra::bind_spat_rows(nbac, backfill)
   }
+}
+
+## `x` with only its `YEAR` and `NFIREID` columns; `NFIREID` NA when `nfireid` is FALSE or `x` has none.
+yearAndFireID <- function(x, nfireid = TRUE) {
+  out <- x[, "YEAR"]
+  out$NFIREID <- if (isTRUE(nfireid) && "NFIREID" %in% names(x)) as.numeric(x$NFIREID) else rep(NA_real_, nrow(x))
+  out
 }
 
 ## The cells both burn maps cover (multi mode), as a logical vector over the cells of `flammableMap`:
@@ -593,31 +636,26 @@ burnableCells <- function(flammableMap, studyArea = NULL, fireReturnInterval = N
 }
 
 ## The years of the observed record (multi mode): `historicYears` when it is set, else the first to the
-## last year with a fire in the burnable cells, inclusive. A year in that span with no fire there is a
-## year in which nothing burned, so the historic map is a rate per year, as the simulated one is.
+## last year of the record itself, inclusive: every dated fire of `firePolys` (the record on the grid's
+## extent, NBAC and the NFDB years before it), not only those in the burnable cells. A year in that span
+## with no fire is a year in which nothing burned, so the historic map is a rate per year of record, as
+## the fire cycle is the area burned over the length of the record (Li 2002, eq. 7).
 ## Through 1.1.0.9002 the divisor was the number of distinct years with a fire anywhere in the grid's
-## bounding box, which left fire-free years out and so overstated the rate where they are common.
-## `integer(0)` when `historicYears` is unset and no fire touches a burnable cell.
-historicRecordYears <- function(firePolys, flammableMap, burnable, historicYears = c(NA, NA)) {
+## bounding box, which left fire-free years out. Through 1.1.0.9009 the default span ran from the first
+## to the last fire in the burnable cells, which left out fire-free years at either end and so overstated
+## the rate, the more so the smaller the study area. `integer(0)` when `historicYears` is unset and the
+## record holds no dated fire.
+historicRecordYears <- function(firePolys, historicYears = c(NA, NA)) {
   if (!anyNA(historicYears)) {
     years <- seq(as.integer(historicYears[1]), as.integer(historicYears[2]))
   } else {
-    years <- integer(0)
-    if (nrow(firePolys) > 0L) {
-      yearIn <- function(fun) {
-        v <- terra::values(terra::rasterize(firePolys, flammableMap, field = "YEAR", fun = fun), mat = FALSE)
-        v[burnable]
-      }
-      firstByCell <- yearIn("min")
-      if (any(!is.na(firstByCell))) {
-        years <- seq(as.integer(min(firstByCell, na.rm = TRUE)), as.integer(max(yearIn("max"), na.rm = TRUE)))
-      }
-    }
+    dated <- firePolys$YEAR[which(firePolys$YEAR > 0)]
+    years <- if (length(dated)) seq(as.integer(min(dated)), as.integer(max(dated))) else integer(0)
   }
   if (length(years)) {
     message(sprintf("  historic record %d-%d (%d years)", min(years), max(years), length(years)))
   } else {
-    message("  historic record: no fire in the burnable cells; the historic burn map is 0 there")
+    message("  historic record: no dated fire; the historic burn map is 0")
   }
   years
 }
@@ -678,41 +716,53 @@ FireSummaries <- function(sim) {
 
   studyAreaName <- P(sim)$.studyAreaName
 
+  ## the replicate of each directory (InitMulti() names `repDirs` by it); each replicate's fire sizes are
+  ## read from its own directory and take its replicate from there (SpaDES.core::tagReplicate()), not
+  ## from what the single-mode run guessed
+  repIDs <- as.integer(names(mod$repDirs))
+
   if (mod$useOutputs) {
     ## registerOutputs() records the CSV; the parquet partition is not registered, so
     ## outputs(sim) is what drives this arm.
     f_csvs <- repFiles(mod$repDirs, "burnSummaries_fireSizes.csv", mod$outputFiles)
-    sim$fireSizes <- lapply(f_csvs, function(f_fireSizes) {
+    parts <- Map(function(f_fireSizes, id) {
       stopifnot(file.exists(f_fireSizes))
-
-      data.table::fread(f_fireSizes)
-    }) |>
-      data.table::rbindlist()
+      tagReplicate(data.table::fread(f_fireSizes), id, col = "rep", source = f_fireSizes)
+    }, f_csvs, repIDs)
   } else {
-    ## read every replicate's fire-size parquet partition as one lazy Arrow dataset;
-    ## open_burn_dataset() skips reps with no fires / missing output rather than erroring.
+    ## each replicate's fire-size parquet partition; open_burn_dataset() gives NULL for a replicate
+    ## with no fires (write_burn_parquet() skips an empty table) or no output
     roots <- file.path(mod$repDirs, "burnSummaries_fireSizes")
-    ds <- fireregimetools::open_burn_dataset(roots)
-    sim$fireSizes <- if (is.null(ds)) {
-      ## No replicate had a fire, so none wrote a parquet (write_burn_parquet() skips an empty
-      ## table) and there is no schema to read. A table with no columns wrote an empty CSV and
-      ## stopped plotFun() at `simArea`, so give it the columns and types a replicate with
-      ## LandMine fires reads back: create_fireSizes' columns, plus the parquet's `replicate`.
-      data.table::data.table(
-        simArea = character(0),
-        rep = integer(0),
-        year = character(0),
-        simSize = integer(0),
-        expSize = integer(0),
-        fireID = integer(0),
-        attempt = integer(0),
-        targetSize = numeric(0),
-        replicate = integer(0)
-      )
-    } else {
-      data.table::as.data.table(dplyr::collect(ds))
-    }
+    parts <- Map(function(root, id) {
+      ds <- fireregimetools::open_burn_dataset(root)
+      if (!is.null(ds)) {
+        tagReplicate(data.table::as.data.table(dplyr::collect(ds)), id, col = "rep", source = root)
+      }
+    }, roots, repIDs)
   }
+  parts <- Filter(Negate(is.null), unname(parts))
+  sim$fireSizes <- if (length(parts) == 0L) {
+    ## No replicate had a fire, so none wrote a parquet and there is no schema to read. A table with
+    ## no columns wrote an empty CSV and stopped plotFun() at `simArea`, so give it the columns and
+    ## types a replicate with LandMine fires reads back: create_fireSizes' columns, plus the
+    ## parquet's `replicate`.
+    data.table::data.table(
+      simArea = character(0),
+      rep = integer(0),
+      year = character(0),
+      simSize = integer(0),
+      expSize = integer(0),
+      fireID = integer(0),
+      attempt = integer(0),
+      targetSize = numeric(0),
+      replicate = integer(0)
+    )
+  } else {
+    data.table::rbindlist(parts, use.names = TRUE, fill = TRUE)
+  }
+  checkFireYears(sim$fireSizes$year)
+  ## each replicate's fire sizes against its burn map; the tables use the one, the maps the other
+  checkBurnTotals(sim$fireSizes, stats::setNames(mod$burnMapTotals, repIDs))
 
   f_out <- file.path(outputPath(sim), paste0("burnSummaries_fireSizes_allReps.csv"))
   data.table::fwrite(sim$fireSizes, f_out)
@@ -720,15 +770,16 @@ FireSummaries <- function(sim) {
   ## TODO: add this file to list of outputs
   sim <- registerOutputs(f_out, sim)
 
-  ## the fire regime per replicate and observed, and the fire per block of `summaryInterval` years
+  ## the fire regime per replicate and observed, and the fire per block of `summaryInterval` years, counted
+  ## in fires, not in the rows of `fireSizes`: LandMine records some fires as several rows (firesFromPieces())
+  mod$fires <- firesFromPieces(sim$fireSizes)
   pixelHa <- prod(mod$pixelSize) / 10^4
-  repIDs <- as.integer(sub("^\\D*", "", mod$allReps))
   mod$fireRegime <- rbind(
-    simulatedFireRegime(sim$fireSizes, repIDs, P(sim)$simTimes, pixelHa,
+    simulatedFireRegime(mod$fires, repIDs, P(sim)$simTimes, pixelHa,
                         resolveRegimePeriod(P(sim)$regimePeriod, P(sim)$simTimes)),
     observedFireRegime(mod$firePolys, mod$meanAnnualCumulBurnMapHistoric, mod$burnableMap, mod$recordYears)
   )
-  mod$fireBlocks <- fireBlockTable(sim$fireSizes, repIDs, P(sim)$simTimes, P(sim)$summaryInterval, pixelHa)
+  mod$fireBlocks <- fireBlockTable(mod$fires, repIDs, P(sim)$simTimes, P(sim)$summaryInterval, pixelHa)
   for (x in c("fireRegime", "fireBlocks")) {
     f <- file.path(outputPath(sim), paste0("burnSummaries_", x, ".csv"))
     data.table::fwrite(mod[[x]], f)
@@ -736,6 +787,74 @@ FireSummaries <- function(sim) {
   }
 
   return(invisible(sim))
+}
+
+## Stops when a fire-size year is not a number: as.numeric() would make it NA, and the fire would drop out of
+## every table silently.
+checkFireYears <- function(year) {
+  bad <- !is.na(year) & is.na(suppressWarnings(as.numeric(year)))
+  if (any(is.na(year)) || any(bad)) {
+    stop("burnSummaries: fire sizes with a year that is missing or not a number: ",
+         paste(utils::head(unique(as.character(year[is.na(year) | bad])), 5), collapse = ", "),
+         ". The fire model's `fireSizes` list must be named by simulation year.")
+  }
+  invisible(TRUE)
+}
+
+## Each replicate's burns counted two ways: the sum of its fire sizes, and the sum of its cumulative burn map
+## (`burnMapTotals`, named by replicate), which adds 1 to a cell each time it burns. They agree when the fire
+## model's fire table and burn map describe the same fires. Where they differ, a warning of class
+## `burnSummariesBurnTotals` names the replicates: the tables use the fire sizes and the maps the burn map, so
+## the two would describe different fires. Returns both totals per replicate.
+checkBurnTotals <- function(fireSizes, burnMapTotals) {
+  reps <- as.integer(names(burnMapTotals))
+  fromFires <- vapply(reps, function(r) {
+    sum(as.numeric(fireSizes$simSize[fireSizes$rep %in% r]), na.rm = TRUE)
+  }, numeric(1))
+  out <- data.frame(rep = reps, fireSizes = fromFires, burnMap = unname(as.numeric(burnMapTotals)))
+  bad <- out[out$fireSizes != out$burnMap, ]
+  if (nrow(bad)) {
+    warning(warningCondition(paste0(
+      "burnSummaries: the fire sizes and the burn map count different burns for replicate(s) ",
+      paste(sprintf("%d (%g from fire sizes, %g on the burn map)", bad$rep, bad$fireSizes, bad$burnMap),
+            collapse = "; "),
+      ". The fire-regime tables use the fire sizes; the burn maps use the burn map."
+    ), class = "burnSummariesBurnTotals"))
+  }
+  invisible(out)
+}
+
+## Stops unless `r` is on a projected grid in metres: areas are cell counts times the cell size, taken as m.
+## On a lon/lat grid the cell size is in degrees, and in a CRS in feet it is in feet.
+checkMetreGrid <- function(r) {
+  u <- suppressWarnings(terra::linearUnits(r))
+  if (!isTRUE(all.equal(u, 1))) {
+    stop("burnSummaries: the flammable map must be on a projected grid in metres; its CRS ",
+         if (isTRUE(u == 0)) "is lon/lat" else if (is.na(u)) "is missing" else paste("has units of", u, "m"),
+         ".")
+  }
+  invisible(r)
+}
+
+## One row per fire from the rows of `fireSizes`. LandMine (>= 1.0.13) records a fire that stalls in the
+## second phase of its reburns as several rows: what burned, then the shortfall ignited again from new
+## start cells, all sharing the fire's `fireID` and original `targetSize`. `fireID` is issued per burn
+## year, so (rep, year, fireID) identifies one fire, and its pieces need not be contiguous. Those rows
+## are summed into one fire (`simSize`, `expSize`), keeping `targetSize`, with `nPieces` rows. A row
+## with no `fireID` (scfm, fireSense, LandMine before 1.0.13) is one fire. Fires of size 0 are kept;
+## the tables leave them out.
+firesFromPieces <- function(fireSizes) {
+  dt <- data.table::copy(data.table::as.data.table(fireSizes)) ## the columns are converted below, by reference
+  for (col in c("fireID", "targetSize", "expSize")) {
+    if (!col %in% names(dt)) data.table::set(dt, j = col, value = NA_real_)
+  }
+  dt[, `:=`(simSize = as.numeric(simSize), expSize = as.numeric(expSize), targetSize = as.numeric(targetSize))]
+  keys <- c(intersect(c("simArea", "rep"), names(dt)), "year", "fireID")
+  pieces <- dt[!is.na(fireID), list(simSize = sum(simSize), expSize = sum(expSize),
+                                    targetSize = targetSize[1], nPieces = .N), by = keys]
+  whole <- dt[is.na(fireID), c(keys, "simSize", "expSize", "targetSize"), with = FALSE]
+  whole[, nPieces := 1L]
+  data.table::rbindlist(list(pieces, whole), use.names = TRUE)
 }
 
 ## The years the simulated fire regime covers: `regimePeriod` when set, else the whole run, `simTimes`.
@@ -769,24 +888,40 @@ simulatedFireRegime <- function(fireSizes, reps, simTimes, pixelHa, period = sim
 
 ## The observed fire regime over the same land as the simulated one: area burned per year from the historic
 ## mean annual burn map (`historic`, NA off the burnable cells), and the number of fires and the largest fire
-## from the burnable land inside each polygon (a fire with no burnable cell is not counted). `burnableMap` is
-## 1 on the burnable cells (burnableCells()), NA elsewhere. `recordYears` is historicRecordYears(); with no
-## record, the first and last years are NA.
+## from the burnable land inside each fire (observedFireCells(); a fire with no burnable cell is not counted).
+## `burnableMap` is 1 on the burnable cells (burnableCells()), NA elsewhere. `recordYears` is
+## historicRecordYears(); with no record, the first and last years are NA.
 observedFireRegime <- function(firePolys, historic, burnableMap, recordYears) {
   pixelHa <- prod(terra::res(burnableMap)) / 10^4
   ## `historic` is a share of each (coarse) cell's burnable area; the burnable cells it holds turn it into ha
   fact <- round(terra::res(historic)[1] / terra::res(burnableMap)[1])
   burnableIn <- if (fact > 1) terra::aggregate(burnableMap, fact, "sum", na.rm = TRUE) else burnableMap
-  burnableCellsIn <- if (nrow(firePolys)) {
-    terra::extract(burnableMap, firePolys, fun = sum, na.rm = TRUE, ID = FALSE)[[1]]
-  } else numeric(0)
-  largest <- if (length(burnableCellsIn)) max(burnableCellsIn, na.rm = TRUE) * pixelHa else 0
+  burnableCellsIn <- observedFireCells(firePolys, burnableMap)
   span <- if (length(recordYears)) range(recordYears) else c(NA_integer_, NA_integer_)
   data.frame(source = "observed", rep = NA_integer_, firstYear = span[1], lastYear = span[2],
-             nFires = sum(burnableCellsIn > 0, na.rm = TRUE),
+             nFires = sum(burnableCellsIn > 0),
              areaBurnedHaPerYear = sum(terra::values(historic, mat = FALSE) * terra::values(burnableIn, mat = FALSE),
                                        na.rm = TRUE) * pixelHa,
-             largestFireHa = if (is.finite(largest)) largest else 0)
+             largestFireHa = if (length(burnableCellsIn)) max(burnableCellsIn) * pixelHa else 0)
+}
+
+## The burnable cells of each observed fire (0 for a fire with none), one value per fire. NBAC cuts a fire
+## that crosses a provincial, territorial, national park or DND boundary into one polygon per side, and the
+## polygons share the fire's `NFIREID`, an ID NBAC assigns per year; their cells are summed into one fire,
+## as firesFromPieces() sums LandMine's pieces. A polygon with no `NFIREID` (an NFDB fire, or supplied
+## polygons without the column) is one fire. Through 2.0.0 each polygon was a fire.
+observedFireCells <- function(firePolys, burnableMap) {
+  if (nrow(firePolys) == 0L) return(numeric(0))
+  cells <- terra::extract(burnableMap, firePolys, fun = sum, na.rm = TRUE, ID = FALSE)[[1]]
+  cells[is.na(cells)] <- 0
+  id <- if ("NFIREID" %in% names(firePolys)) firePolys$NFIREID else rep(NA, nrow(firePolys))
+  fire <- ifelse(is.na(id), paste("polygon", seq_along(cells)), paste(firePolys$YEAR, id))
+  fire <- factor(fire, levels = unique(fire))
+  if (nlevels(fire) < length(fire)) {
+    message(sprintf("  observed fires: %d polygons are %d fires (pieces of a fire share its NFIREID in a year)",
+                    length(fire), nlevels(fire)))
+  }
+  as.numeric(tapply(cells, fire, sum))
 }
 
 ## Fire per block of `blockYears` years per replicate: number of fires and area burned (ha). A block with
@@ -799,10 +934,17 @@ fireBlockTable <- function(fireSizes, reps, simTimes, blockYears, pixelHa) {
   yr <- as.numeric(fireSizes$year)
   sz <- as.numeric(fireSizes$simSize)
   out <- expand.grid(rep = reps, block = starts)
-  inBlock <- lapply(seq_len(nrow(out)), function(i)
-    fireSizes$rep == out$rep[i] & yr > out$block[i] & yr <= out$block[i] + blockYears & sz > 0)
-  out$nFires <- vapply(inBlock, sum, numeric(1))
-  out$areaBurnedHa <- vapply(inBlock, function(k) sum(sz[k]) * pixelHa, numeric(1))
+  ## One pass over the fires. A fire is in block number `k = ceiling((year - simTimes[1]) / blockYears) - 1`
+  ## (counting from 0), and `out` holds `rep` fastest, so its row is `rep + nReps * k`. A logical vector as
+  ## long as the fire table for each (rep, block) pair took 4 kB per fire for 50 replicates of 20 blocks.
+  ri <- match(fireSizes$rep, reps)
+  k <- ceiling((yr - starts[1]) / blockYears) - 1
+  keep <- !is.na(ri) & !is.na(k) & k >= 0 & k < length(starts) & sz > 0
+  row <- ri[keep] + length(reps) * k[keep]
+  area <- rowsum(sz[keep], row)
+  out$nFires <- as.numeric(tabulate(row, nbins = nrow(out)))
+  out$areaBurnedHa <- numeric(nrow(out))
+  out$areaBurnedHa[as.integer(rownames(area))] <- area[, 1] * pixelHa
   out
 }
 
@@ -873,7 +1015,7 @@ plotFun <- function(sim) {
 
   if ("png" %in% P(sim)$.plots) {
     fggCumulBurnMap <- file.path(figurePath(sim), "cumulative_burn_maps.png")
-    ggplot2::ggsave(fggCumulBurnMap, ggCumulBurnMap, height = 10, width = 20, type = "cairo")
+    ggplot2::ggsave(fggCumulBurnMap, ggCumulBurnMap, height = 10, width = 20, device = ragg::agg_png)
     sim <- registerOutputs(fggCumulBurnMap, sim)
   }
 
@@ -888,13 +1030,18 @@ plotFun <- function(sim) {
   ## fire size histograms w/ median fire sizes
   pixelSizeHa <- prod(mod$pixelSize) / 10^4
 
-  subsetDT <- sim$fireSizes[simArea == studyAreaName & (expSize > 0 | simSize > 0), ]
+  ## one row per fire, its pieces summed (firesFromPieces())
+  subsetDT <- mod$fires[simArea == studyAreaName & (simSize > 0 | targetSize > 0), ]
 
-  ## scfm and fireSense don't set target fire sizes, but LandMine does
-  fireModelUsesTargetSize <- isFALSE(all(is.na(subsetDT$expSize)))
+  ## LandMine draws a target size for each fire (`targetSize`, LandMine >= 1.0.13); scfm and fireSense set
+  ## none. LandMine's `expSize` (its `maxSize`) is not used as the expected size: its reburns rewrite it to
+  ## what burned, so it equals `simSize` by construction and the plots could show no shortfall.
+  fireModelUsesTargetSize <- isFALSE(all(is.na(subsetDT$targetSize)))
 
   if (isTRUE(fireModelUsesTargetSize)) {
-    subsetDT[, expSizeHa := expSize * pixelSizeHa]
+    subsetDT[, expSizeHa := targetSize * pixelSizeHa]
+  } else if (isFALSE(all(is.na(subsetDT$expSize)))) {
+    message("no target fire sizes (`targetSize`, LandMine >= 1.0.13); skipping the expected fire-size plots")
   }
 
   subsetDT[, simSizeHa := simSize * pixelSizeHa]
@@ -924,7 +1071,7 @@ plotFun <- function(sim) {
   if ("png" %in% P(sim)$.plots) {
     if (isTRUE(fireModelUsesTargetSize) && !is.null(ggHistExp)) {
       fggHistExp <- file.path(figurePath(sim), "expected_number_size_fires.png")
-      ggplot2::ggsave(fggHistExp, ggHistExp, height = 10, width = 10, type = "cairo")
+      ggplot2::ggsave(fggHistExp, ggHistExp, height = 10, width = 10, device = ragg::agg_png)
       sim <- registerOutputs(fggHistExp, sim)
     }
 
@@ -932,7 +1079,7 @@ plotFun <- function(sim) {
       message("no simulated fires in ", studyAreaName, "; skipping the fire-size histogram")
     } else {
       fggHistSim <- file.path(figurePath(sim), "simulated_number_size_fires.png")
-      ggplot2::ggsave(fggHistSim, ggHistSim, height = 10, width = 10, type = "cairo")
+      ggplot2::ggsave(fggHistSim, ggHistSim, height = 10, width = 10, device = ragg::agg_png)
       sim <- registerOutputs(fggHistSim, sim)
     }
   }
@@ -965,7 +1112,7 @@ plotFun <- function(sim) {
         plot = ggExpVsSim,
         height = 10,
         width = 10,
-        type = "cairo"
+        device = ragg::agg_png
       )
       sim <- registerOutputs(fggExpVsSim, sim)
 
@@ -975,7 +1122,7 @@ plotFun <- function(sim) {
         plot = ggExpVsSimHex,
         height = 10,
         width = 10,
-        type = "cairo"
+        device = ragg::agg_png
       )
       sim <- registerOutputs(fggExpVsSimHex, sim)
     }

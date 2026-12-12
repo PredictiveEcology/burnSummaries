@@ -1,9 +1,84 @@
 # burnSummaries (development version)
 
+* The block table (`burnSummaries_fireBlocks.csv`) is built in one grouped pass over the fires (2.0.1.9004). The table is
+  unchanged. It used to hold a logical vector as long as the fire table for each replicate and block (1000 of them for 50
+  replicates of 20 blocks), which took 4 kB per fire: 78 million fires peaked at 373 GiB. It now takes no memory beyond the fire table.
+* `reqdPkgs` names forestInputs 0.0.1.9005 or later (2.0.1.9003). The stand age map used when no
+  `nonForest_timeSinceDisturbance` is supplied comes from `prepInputsStandAgeMap()`, which moved from LandR
+  to forestInputs (LandR re-exports it), so a pipeline that fingerprints modules by their `reqdPkgs` now
+  re-runs this module when only forestInputs changes.
+* `reqdPkgs` needs fireregimetools 0.1.2.9001 or later (2.0.1.9002). From that version a fire of natural cause is a
+  wildfire whatever its prescribed flag, so the observed burn rates keep fires such as the 2017 Kenow Fire, which
+  NBAC flags as prescribed. The tests of the prescribed-burn rule now use burns of human or unknown cause.
+* The inputs, parameters and outputs tables of `burnSummaries.Rmd` are drawn with `SpaDES.docs::moduleTable()` (SpaDES.docs 0.6.5.9000 or later). In a PDF they continue across pages with their header repeated, in place of a single float that was cut off at the bottom of the page or, when long enough, stopped LaTeX.
+* The figures are saved with `device = ragg::agg_png`, and `ragg` is in `reqdPkgs`. The `type = "cairo"` they
+  passed was already ignored: ggplot2 uses ragg for PNG files whenever it is installed. Naming the device means a
+  run without ragg fails instead of quietly drawing them with the slower `grDevices::png()`.
+
+# burnSummaries 2.0.1
+
+* Requires fireregimetools 0.1.2 or later.
+* The observed fire regime counts a fire that NBAC split at a provincial, territorial or national park
+  boundary once: NBAC polygons that share an `NFIREID` in a year are one fire, and their burnable cells are
+  summed, as LandMine's pieces are. Each NFDB polygon is still one fire, and the burn maps are unchanged.
+  Through 2.0.0 each polygon was a fire, so the observed `nFires` was higher and `largestFireHa` could be
+  lower where a fire crossed a boundary inside the study area. Supplied `firePolys` are grouped the same way
+  when they carry `NFIREID`.
+* The README says which unburned land the observed burn rate includes: NBAC's Landsat-mapped fires leave out
+  unburned islands and water as holes, which the burn map respects, so only perimeters drawn without holes
+  and patches smaller than a cell add unburned land.
+
+# burnSummaries 2.0.0
+
 ## Documentation
 
 * The README shows the module's events, the objects each reads and writes, and a figure per event,
   generated from the code (needs SpaDES.core 3.2.1.9068 or later; older versions leave them out).
+* The README defines each fire-regime metric the module reports, with references.
+
+## Replicates from SpaDES.core; `.rep` (`1.1.0.9012`)
+
+* New parameter `.rep` (single mode): the replicate this run is, as `setupProject()` sets it in
+  `.globals$.rep`. When it is `NA` (the default), the replicate is `reps` if it names one, else the last
+  `repNN` folder of `outputPath`, as before.
+* Multi mode uses SpaDES.core's replicate helpers (SpaDES.core >= 3.2.1.9077, PredictiveEcology/SpaDES.core#543): the replicate numbers are the
+  names of `dirnamesFromSet()`'s result, each replicate's files come from `repFiles()`, and each replicate's
+  fire sizes are tagged with `tagReplicate()`. The module's own copies are gone; the behaviour is the same,
+  except that a replicate directory whose name does not end in its number no longer stops multi mode.
+
+## Errors and warnings instead of silent losses (`1.1.0.9011`)
+
+* Multi mode tags each replicate's fire sizes with the replicate of the directory they were read from. Rows
+  with no replicate take it; rows naming another replicate stop, as a single-mode run given the wrong `reps`
+  would otherwise have its fires counted for that replicate and its own look fire-free.
+* Single mode finds its replicate in the last `repNN` component of `outputPath` when `reps` does not name one.
+  The old pattern ran from the first `rep` and a digit to the end of the path, so `.../rep07/out` gave `NA`.
+* A fire-size year that is missing or not a number stops multi mode; it used to drop the fire from every table.
+* Multi mode stops when the flammable map is not on a projected grid in metres (lon/lat, feet, or no CRS):
+  areas are cell counts times the cell size, taken as metres.
+* Multi mode warns (class `burnSummariesBurnTotals`) when a replicate's fire sizes do not add up to the burns on
+  its burn map: the tables use the one and the maps the other.
+* Supplied `firePolys` are repaired with `spatialutils::repair_geoms()`, as fireregimetools repairs the
+  downloaded record. An invalid polygon of no area was in no map but counted as a fire. A `YEAR` given as text
+  is read as a number, and the log counts the polygons left out for having no year.
+* `stringr` is no longer a dependency; `spatialutils` is.
+
+## Fires counted whole; the observed record's full span (`1.1.0.9010`)
+
+* The fire regime and fire per block tables, and the fire-size figures, count fires, not rows of
+  `fireSizes`. LandMine (>= 1.0.13) records a fire that stalls in the second phase of its reburns as
+  several rows sharing (rep, year, `fireID`); each counted as a fire, so the number of fires was too
+  high and the largest fire was the largest piece. A row with no `fireID` (scfm, fireSense) is one fire.
+  Area burned is unchanged.
+* The expected fire sizes in `expected_number_size_fires.png` and the expected-against-simulated plots
+  are LandMine's `targetSize`, compared with each fire's summed size. `expSize` (LandMine's `maxSize`)
+  equals the burned size by construction, so those plots could not show a fire that fell short. Without
+  `targetSize` (LandMine before 1.0.13) the expected-size plots are skipped, with a message.
+* With `historicYears` unset, the observed record's years are the first to the last year of the record
+  itself (NBAC, and the NFDB years before it, on the grid's extent), not the first to the last year with a
+  fire in the burnable cells. Fire-free years at either end of the record count, as the fire cycle is the
+  area burned over the length of the record; leaving them out overstated the observed rate, more so in a
+  small study area. Runs that set `historicYears` are unchanged.
 
 ## Burn maps at cells of at least 100 ha; observed fires by cause (`1.1.0.9007` to `1.1.0.9009`)
 

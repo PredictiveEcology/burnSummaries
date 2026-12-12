@@ -1,7 +1,7 @@
 ---
 title: "burnSummaries Manual"
-subtitle: "v.1.1.0.9009"
-date: "Last updated: 2026-11-25"
+subtitle: "v.2.0.1.9004"
+date: "Last updated: 2026-12-12"
 output:
   bookdown::html_document2:
     toc: true
@@ -24,27 +24,24 @@ always_allow_html: true
 # burnSummaries Module
 
 <!-- the following are text references used in captions for LaTeX compatibility -->
-(ref:burnSummaries) *burnSummaries*
 
 (ref:percent) %
 
-
-
-
-
-[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/burnSummaries/commit/327110edb5d1117a2833e338ad5bb6b47e482879)
+[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/burnSummaries/commit/af05a963b01aa763e24ba1e4ca26c1da21bd7ae1)
 
 [![Issues-badge](figures/issuesBadge.png)](https://github.com/PredictiveEcology/burnSummaries/issues)
 
 #### Authors:
 
-Alex M Chubaty <achubaty@for-cast.ca> [aut, cre] (ORCID: <https://orcid.org/0000-0001-7146-8135>)
+Alex M Chubaty <achubaty@for-cast.ca> \[aut, cre\] (ORCID: <https://orcid.org/0000-0001-7146-8135>)
 <!-- ideally separate authors with new lines, '\n' not working -->
 
-:::{.rmdwarning}
+<div class="rmdwarning">
+
 This documentation is work in progress.
 Please report any discrepancies or omissions at <https://github.com/PredictiveEcology/burnSummaries/issues>.
-:::
+
+</div>
 
 ## Module Overview
 
@@ -53,9 +50,9 @@ Please report any discrepancies or omissions at <https://github.com/PredictiveEc
 burnSummaries records the fires a fire model simulates and summarizes the fire regime they make, beside the observed fire record.
 It reads the burn outputs of three fire models:
 
-- LandMine [@Andison:1996], based on [@Clarke:1994];
-- scfm [@Cumming:1998; @Armstrong:2003];
-- fireSense [@Marchal:2017a; @Marchal:2017b; @Marchal:2019].
+- LandMine ([Andison 1996](#ref-Andison:1996)), based on ([Clarke *et al.* 1994](#ref-Clarke:1994));
+- scfm ([Cumming *et al.* 1998](#ref-Cumming:1998); [Armstrong & Cumming 2003](#ref-Armstrong:2003));
+- fireSense ([Marchal *et al.* 2017b](#ref-Marchal:2017a), [a](#ref-Marchal:2017b); [2019](#ref-Marchal:2019)).
 
 It runs in one of two modes (parameter `mode`):
 
@@ -68,17 +65,97 @@ It runs in one of two modes (parameter `mode`):
 
 The observed record is the National Burned Area Composite (NBAC) perimeters from `nbacStartYear` (1972) on, and the National Fire Database (NFDB) polygons for earlier years.
 
+### Fire-regime metrics
+
+The simulated and observed fire regimes are summarized over the same land: the burnable cells, which are flammable, inside the study area and have a fire return interval.
+
+#### Mean annual burn rate and fire cycle
+
+The mean annual burn rate is the share of the burnable area that burns per year: over the replicates and years of the run for the simulated rate, and over the years of record for the observed one.
+Johnson & Van Wagner ([1985](#ref-Johnson:1985)) call it the annual percent burned.
+Its reciprocal is the fire cycle, the time needed to burn an area equal to the study area ([Van Wagner 1978](#ref-VanWagner:1978); [Johnson & Gutsell 1994](#ref-Johnson:1994)), which Li ([2002](#ref-Li:2002)) treats as the same quantity as the fire rotation, the return period and the fire return interval (the name of LandMine's input).
+Each part of the study area need not burn once in a fire cycle, only an area equal to it, so area that burns again counts again ([Johnson & Gutsell 1994](#ref-Johnson:1994); [Li 2002](#ref-Li:2002)).
+
+The two burn maps give the rate for cells of at least 100 ha (by default), as the mean annual share of each cell's burnable area that burned.
+A year counts once in a cell, however many perimeters overlap there.
+In the fire-regime table, the observed area burned per year is this share times each cell's burnable area, summed over the cells.
+The simulated area burned per year is the sum of the replicate's fire sizes over its years, which can include land outside the burnable cells, as fire sizes carry no locations.
+
+The observed rate is the area burned divided by the length of the record, years without fire included ([Li 2002](#ref-Li:2002)).
+The record is the years set by `historicYears`, or else the first to the last year of the record itself.
+Leaving out fire-free years at either end of a record would overstate the rate.
+
+Area burned varies greatly from year to year.
+For the boreal mixedwood of northeastern Alberta, Armstrong ([1999](#ref-Armstrong:1999)) characterized annual area burned as independent draws from a lognormal distribution, and found by simulation that mean annual burn rates estimated from it were highly imprecise, even from long records.
+In a simulated landscape, Li ([2002](#ref-Li:2002)) needed 35 to 40 years of annual fire maps for a stable estimate of the fire cycle, and noted that fire records usually cover much less time than a fire cycle, so that a reliable estimate is unlikely.
+Li suggested that fire cycles remain useful for comparing regions or vegetation types when the same method is applied to each over the same period.
+The fire-per-block figure shows how much the simulated area burned varies between blocks of years and between replicates, beside the single observed rate.
+
+#### Time since fire
+
+Time since fire is the number of years since a cell last burned, and is 0 in the year it burns.
+When every cell has the same chance of burning each year, whatever its age, time since fire follows a negative exponential distribution, with a mean equal to the fire cycle ([Van Wagner 1978](#ref-VanWagner:1978); [Johnson & Van Wagner 1985](#ref-Johnson:1985); [Johnson & Gutsell 1994](#ref-Johnson:1994)).
+One landscape at one time comes close to that distribution only when it is large compared with its fires and the burn rate does not vary between years ([Boychuk *et al.* 1997](#ref-Boychuk:1997)).
+When the burn rate varies between years, the age distribution of one landscape varies widely around the negative exponential, even at very large scales, and only its average over time is exponential ([Boychuk *et al.* 1997](#ref-Boychuk:1997)); Armstrong ([1999](#ref-Armstrong:1999)) found no equilibrium age distribution under a highly variable annual burn rate.
+A simulated map of time since fire therefore need not look like the negative exponential to be correct.
+
+#### Number of fires and largest fire
+
+Each replicate's number of fires and largest fire cover the years of the run, or the years set by `regimePeriod`.
+LandMine records a fire that runs short of its target size and is re-ignited as several pieces, which together are one fire; the pieces need not be contiguous, so a mapped record could show such a fire as several perimeters.
+NBAC splits a fire that crosses the boundary of a province, territory or national park into one polygon per jurisdiction, and gives the polygons the fire's ID for that year, `NFIREID` ([Hall *et al.* 2020](#ref-Hall:2020)).
+burnSummaries counts those polygons as one fire, as it does LandMine's pieces; each NFDB polygon is one fire.
+An observed fire is counted when it covers burnable land, and its size is the burnable land inside it.
+
+Most fires are small, but a few large ones burn most of the area: in Canada in 1959 to 1997, fires larger than 200 ha were 3.1% of all fires and accounted for about 97% of the area burned ([Stocks *et al.* 2002](#ref-Stocks:2002)).
+Several national analyses of fire regimes count only fires of 200 ha or more ([Stocks *et al.* 2002](#ref-Stocks:2002); [Parisien *et al.* 2006](#ref-Parisien:2006); [Hanes *et al.* 2019](#ref-Hanes:2019)).
+burnSummaries counts fires of every size, down to one cell for the simulated fires and to the smallest fire mapped in the observed record.
+Fires that go undetected are usually small, so they change the number of fires much more than the area burned or the fire cycle, and the number of fires recorded can change over time with the ability to detect fires in remote areas ([Li 2002](#ref-Li:2002)).
+Area burned is the more reliable comparison.
+
+#### Fire sizes
+
+Fire sizes span several orders of magnitude, so the fire-size figures count fires in bins of the logarithm of size.
+burnSummaries fits no distribution to them.
+Distributions fitted to fire sizes include a power law ([Malamud *et al.* 1998](#ref-Malamud:1998)), other parametric models where a single power law does not fit the full range of sizes ([Reed & McKelvey 2002](#ref-Reed:2002)), and an exponential distribution of the logarithm of size with an upper bound on size ([Cumming 2001](#ref-Cumming:2001)).
+For LandMine, the expected sizes are the target size drawn for each fire, compared with the area the fire burned in all its pieces.
+
+#### The observed record
+
+NBAC combines fire polygons mapped from 30 m Landsat imagery with high-quality agency polygons, and maps the remaining fires from coarser satellite data ([Hall *et al.* 2020](#ref-Hall:2020)).
+A fire perimeter can enclose land that did not burn.
+For the fires of 1984 to 2009 in Yosemite and Glacier national parks and the Yukon-Charley Rivers National Preserve in Alaska, 35%, 14% and 13% of the area inside fire perimeters was unburned ([Kolden *et al.* 2012](#ref-Kolden:2012)).
+For 24 fires in the Alberta foothills, all six burn-pattern metrics measured were sensitive to how a fire's boundary was drawn ([Andison 2012](#ref-Andison:2012)).
+NBAC's Landsat burn mapping leaves unburned forest islands and water out of a fire's polygon, as holes in it ([Hall *et al.* 2020](#ref-Hall:2020)), while fire management agencies remove them from their perimeters inconsistently ([Hall *et al.* 2020](#ref-Hall:2020)).
+In 2004 to 2016, unburned forest, water or both had been removed from the polygons that held about 90% of NBAC's burned area ([Hall *et al.* 2020](#ref-Hall:2020)).
+burnSummaries counts a cell as burned when a fire polygon covers the cell's centre, so a cell whose centre lies in a hole is not counted.
+The observed burn rate therefore leaves out the unburned islands and water that were mapped, but includes the unburned land inside perimeters drawn without holes, as many agency perimeters are, and unburned patches smaller than a cell.
+The simulated rate counts only the cells a fire burned.
+
+The observed record is also not a constant baseline.
+Nationally, area burned and the number of fires of 200 ha or more increased in Canada from 1959 to 2015 ([Hanes *et al.* 2019](#ref-Hanes:2019)).
+Fire cycles in the boreal forest have also changed over past centuries ([Bergeron *et al.* 2004](#ref-Bergeron:2004)), with climate and with land use around a study area ([Weir *et al.* 2000](#ref-Weir:2000)).
+Comparing the simulated regime with the observed one treats the record as one sample of the range of variation of the fire regime ([Landres *et al.* 1999](#ref-Landres:1999); [Keane *et al.* 2009](#ref-Keane:2009)), and no single period or extent defines that range ([Landres *et al.* 1999](#ref-Landres:1999)).
+
+#### Where the metrics are
+
+- Mean annual burn rate: `meanAnnualCumulBurnMap.tif` (simulated) and `meanAnnualCumulBurnMapHistoric.tif` (observed); cell size from `minCellHa`.
+- Area burned per year, number of fires and largest fire: `burnSummaries_fireRegime.csv`, one row per replicate and one for the observed record; years from `regimePeriod` and `historicYears`.
+- Fire per block of `summaryInterval` years: `burnSummaries_fireBlocks.csv` and the `fire_per_block` figure.
+- Time since fire: `rstTimeSinceFire_year<year>.tif`.
+- Fire sizes: `burnSummaries_fireSizes_allReps.csv` (one row per LandMine piece) and the fire-size figures (one per fire).
+
 ### Module inputs and parameters
 
-Table \@ref(tab:moduleInputs-burnSummaries) shows the full list of module inputs.
+Table <a href="#tab:moduleInputs-burnSummaries">1</a> shows the full list of module inputs.
 
 In single mode the module needs the fire model's flammability map (`flammableMap`, or fireSense's `flammableRTM`), its map of the year's burn (`rstCurrentBurn`) and cumulative burn map (`burnMap`), and its fire sizes: `burnSummary` from scfm or fireSense, or `fireSizes` from LandMine.
 The starting time since fire is `rstTimeSinceFire` when supplied; otherwise fireSense's `nonForest_timeSinceDisturbance`, or else the SCANFI stand age of `dataYear`, with non-flammable cells set to `NA`.
 In multi mode it reads the replicates' saved files, listed in `outputsDF` or found under `outputPath(sim)/rep<NN>`.
 `studyArea` and `fireReturnInterval`, when supplied, limit both burn maps to the cells inside the study area that have a fire return interval; `firePolys` replaces the download of the observed fire record.
 
-<table class="table" style="width: auto !important; margin-left: auto; margin-right: auto;">
-<caption>(\#tab:moduleInputs-burnSummaries)(\#tab:moduleInputs-burnSummaries)List of (ref:burnSummaries) input objects and their description.</caption>
+<table class="table" style="margin-left: auto; margin-right: auto;">
+<caption><span id="tab:moduleInputs-burnSummaries"></span>Table 1: List of <em>burnSummaries</em> input objects and their description.</caption>
  <thead>
   <tr>
    <th style="text-align:left;"> objectName </th>
@@ -103,7 +180,7 @@ In multi mode it reads the replicates' saved files, listed in `outputsDF` or fou
   <tr>
    <td style="text-align:left;"> firePolys </td>
    <td style="text-align:left;"> list </td>
-   <td style="text-align:left;"> Optional, multi mode. List of `SpatVector` polygons of observed fires, each with a `YEAR` column. If not supplied, NBAC perimeters (with NFDB backfill) are downloaded. </td>
+   <td style="text-align:left;"> Optional, multi mode. List of `SpatVector` polygons of observed fires, each with a `YEAR` column. Polygons that share an `NFIREID` (NBAC's fire ID) in a year are one fire; without that column each polygon is one fire. If not supplied, NBAC perimeters (with NFDB backfill) are downloaded. </td>
    <td style="text-align:left;"> NA </td>
   </tr>
   <tr>
@@ -157,13 +234,12 @@ In multi mode it reads the replicates' saved files, listed in `outputsDF` or fou
 </tbody>
 </table>
 
-Table \@ref(tab:moduleParams-burnSummaries) lists the parameters.
+Table <a href="#tab:moduleParams-burnSummaries">2</a> lists the parameters.
 `summaryPeriod` and `summaryInterval` set the years in which time since fire is saved and the length of the blocks in the fire tables; with `summaryPeriod` unset, the summaries cover the last 30% of the run (years 700 to 1000 of a run of 1000 years or more).
 In multi mode, `reps` lists the replicates, `simTimes` gives the start and end of their runs, `regimePeriod` limits the years of the simulated fire regime, and `historicYears` limits the years of the observed record.
 
-
-<table class="table" style="width: auto !important; margin-left: auto; margin-right: auto;">
-<caption>(\#tab:moduleParams-burnSummaries)(\#tab:moduleParams-burnSummaries)List of (ref:burnSummaries) parameters and their description.</caption>
+<table class="table" style="margin-left: auto; margin-right: auto;">
+<caption><span id="tab:moduleParams-burnSummaries"></span>Table 2: List of <em>burnSummaries</em> parameters and their description.</caption>
  <thead>
   <tr>
    <th style="text-align:left;"> paramName </th>
@@ -348,6 +424,15 @@ In multi mode, `reps` lists the replicates, `simTimes` gives the start and end o
    <td style="text-align:left;"> TRUE </td>
   </tr>
   <tr>
+   <td style="text-align:left;"> .rep </td>
+   <td style="text-align:left;"> integer </td>
+   <td style="text-align:left;"> NA </td>
+   <td style="text-align:left;"> NA </td>
+   <td style="text-align:left;"> NA </td>
+   <td style="text-align:left;"> (single mode) the replicate this run is; `setupProject()` sets it from `.globals$.rep`. `NA` (the default): `reps` when it names one replicate, else the last `repNN` folder of `outputPath`. </td>
+   <td style="text-align:left;"> TRUE </td>
+  </tr>
+  <tr>
    <td style="text-align:left;"> .seed </td>
    <td style="text-align:left;"> list </td>
    <td style="text-align:left;">  </td>
@@ -383,17 +468,17 @@ In multi mode:
 - `summary` combines the fire sizes of all replicates and writes the fire-regime and fire-per-block tables.
 - `plot` draws the figures.
 
-
-
 <div class="figure">
-<img src="figures/burnSummaries_eventFlow.png" alt="(ref:burnSummaries) events, as read from the module code with its default parameters." width="100%" />
-<p class="caption">(\#fig:eventFlow-burnSummaries)(ref:burnSummaries) events, as read from the module code with its default parameters.</p>
+
+<img src="figures/burnSummaries_eventFlow.png" alt="burnSummaries events, as read from the module code with its default parameters." width="100%" />
+<p class="caption"><span id="fig:eventFlow-burnSummaries"></span>Figure 1: <em>burnSummaries</em> events, as read from the module code with its default parameters.</p>
+
 </div>
 
-Table \@ref(tab:eventObjects-burnSummaries) lists, for each object, the code that writes it and the code that only reads it.
+Table <a href="#tab:eventObjects-burnSummaries">3</a> lists, for each object, the code that writes it and the code that only reads it.
 
 <table class="table" style="width: auto !important; border-bottom: 0;">
-<caption>(\#tab:eventObjects-burnSummaries)Where each object of (ref:burnSummaries) is written and read, in run order.</caption>
+<caption><span id="tab:eventObjects-burnSummaries"></span>Table 3: Where each object of <em>burnSummaries</em> is written and read, in run order.</caption>
  <thead>
   <tr>
    <th style="text-align:left;"> Object </th>
@@ -402,96 +487,109 @@ Table \@ref(tab:eventObjects-burnSummaries) lists, for each object, the code tha
   </tr>
  </thead>
 <tbody>
-  <tr grouplength="7"><td colspan="3" style="border-bottom: 1px solid;"><strong>Inputs</strong></td></tr>
+  <tr grouplength="9"><td colspan="3" style="border-bottom: 1px solid;"><strong>Inputs</strong></td></tr>
 <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> flammableMap </td>
    <td style="text-align:left;">  </td>
-   <td style="text-align:left;"> init: InitSingle() </td>
+   <td style="text-align:left;"> init: InitSingle() (single), save_single (single) </td>
   </tr>
   <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> nonForest_timeSinceDisturbance </td>
    <td style="text-align:left;">  </td>
-   <td style="text-align:left;"> init: InitSingle() </td>
+   <td style="text-align:left;"> init: InitSingle() (single) </td>
   </tr>
   <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> rstCurrentBurn </td>
    <td style="text-align:left;">  </td>
-   <td style="text-align:left;"> init: InitSingle() </td>
+   <td style="text-align:left;"> init: InitSingle() (single), update_tsf (single) </td>
   </tr>
   <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> firePolys </td>
    <td style="text-align:left;">  </td>
-   <td style="text-align:left;"> init: InitMulti() </td>
+   <td style="text-align:left;"> init: InitMulti() (multi) </td>
   </tr>
   <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> fireReturnInterval </td>
    <td style="text-align:left;">  </td>
-   <td style="text-align:left;"> init: InitMulti() </td>
+   <td style="text-align:left;"> init: InitMulti() (multi) </td>
   </tr>
   <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> outputsDF </td>
    <td style="text-align:left;">  </td>
-   <td style="text-align:left;"> init: InitMulti() </td>
+   <td style="text-align:left;"> init: InitMulti() (multi) </td>
   </tr>
   <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> studyArea </td>
    <td style="text-align:left;">  </td>
-   <td style="text-align:left;"> init: InitMulti() </td>
+   <td style="text-align:left;"> init: InitMulti() (multi) </td>
+  </tr>
+  <tr>
+   <td style="text-align:left;padding-left: 2em;" indentlevel="1"> burnMap </td>
+   <td style="text-align:left;">  </td>
+   <td style="text-align:left;"> save_single (single) </td>
+  </tr>
+  <tr>
+   <td style="text-align:left;padding-left: 2em;" indentlevel="1"> burnSummary </td>
+   <td style="text-align:left;">  </td>
+   <td style="text-align:left;"> create_fireSizes (single) </td>
   </tr>
   <tr grouplength="2"><td colspan="3" style="border-bottom: 1px solid;"><strong>Inputs the module also updates</strong></td></tr>
 <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> rstTimeSinceFire </td>
-   <td style="text-align:left;"> .inputObjects (default), init: InitSingle() </td>
-   <td style="text-align:left;">  </td>
+   <td style="text-align:left;"> .inputObjects (default), init: InitSingle() (single), update_tsf (single) </td>
+   <td style="text-align:left;"> save_single (single) </td>
   </tr>
   <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> fireSizes </td>
    <td style="text-align:left;"> summary (multi) </td>
-   <td style="text-align:left;"> plot (multi) </td>
+   <td style="text-align:left;"> create_fireSizes (single) </td>
   </tr>
 </tbody>
 <tfoot><tr><td style="padding: 0; " colspan="100%">
-<sup></sup> Not shown, touching no object in the metadata: init: resolveSummaryPeriod(), init: summaryTimes(), update_tsf, save_single, create_fireSizes. Not traced to any code (e.g. reached indirectly): burnMap, burnSummary.</td></tr></tfoot>
+<sup></sup> Not shown, touching no object in the metadata: init: resolveSummaryPeriod(), init: summaryTimes(), plot.</td></tr></tfoot>
 </table>
 
-
-#### .inputObjects {-}
+#### .inputObjects
 
 during simInit: defaults for inputs not supplied
 
-![](figures/burnSummaries_io_.inputObjects.png){width=100%}
+<img src="figures/burnSummaries_io_.inputObjects.png" style="width:100.0%" />
 
+#### InitSingle()
 
+mode = "single": init event, step 3 of 3
 
-#### InitSingle() {-}
+<img src="figures/burnSummaries_io_init_InitSingle.png" style="width:100.0%" />
 
-init event, step 3 of 4
+#### InitMulti()
 
-![](figures/burnSummaries_io_init_InitSingle.png){width=100%}
+mode = "multi": init event, step 3 of 3
 
+<img src="figures/burnSummaries_io_init_InitMulti.png" style="width:100.0%" />
 
+#### update_tsf
 
-#### InitMulti() {-}
+mode = "single": every year (fireTimestep); first at start
 
-init event, step 4 of 4
+<img src="figures/burnSummaries_io_update_tsf.png" style="width:100.0%" />
 
-![](figures/burnSummaries_io_init_InitMulti.png){width=100%}
+#### save_single
 
+mode = "single": once, at start and at times set by summaryPeriod
 
+<img src="figures/burnSummaries_io_save_single.png" style="width:100.0%" />
 
-#### plot {-}
+#### create_fireSizes
+
+mode = "single": once, at end
+
+<img src="figures/burnSummaries_io_create_fireSizes.png" style="width:100.0%" />
+
+#### summary
 
 mode = "multi": once, at start
 
-![](figures/burnSummaries_io_plot.png){width=100%}
-
-
-
-#### summary {-}
-
-mode = "multi": once, at start
-
-![](figures/burnSummaries_io_summary.png){width=100%}
+<img src="figures/burnSummaries_io_summary.png" style="width:100.0%" />
 
 ### Plotting
 
@@ -519,10 +617,10 @@ In multi mode, into `outputPath(sim)`:
 
 ### Module outputs
 
-Description of the module outputs (Table \@ref(tab:moduleOutputs-burnSummaries)).
+Description of the module outputs (Table <a href="#tab:moduleOutputs-burnSummaries">4</a>).
 
-<table class="table" style="width: auto !important; margin-left: auto; margin-right: auto;">
-<caption>(\#tab:moduleOutputs-burnSummaries)(\#tab:moduleOutputs-burnSummaries)List of (ref:burnSummaries) outputs and their description.</caption>
+<table class="table" style="margin-left: auto; margin-right: auto;">
+<caption><span id="tab:moduleOutputs-burnSummaries"></span>Table 4: List of <em>burnSummaries</em> outputs and their description.</caption>
  <thead>
   <tr>
    <th style="text-align:left;"> objectName </th>
@@ -557,3 +655,163 @@ In multi mode it runs as a simulation of its own, over the files the single-mode
 ### References
 
 <!-- autogenerated -->
+
+<div id="refs" class="references csl-bib-body hanging-indent" entry-spacing="0">
+
+<div id="ref-Andison:1996" class="csl-entry">
+
+Andison, D.W. (1996). [Managing for landscape patterns in the sub-boreal forests of British Columbia](https://open.library.ubc.ca/cIRcle/collections/ubctheses/831/items/1.0075275). {PhD} {Thesis}. University of British Columbia, Vancouver, BC.
+
+</div>
+
+<div id="ref-Andison:2012" class="csl-entry">
+
+Andison, D.W. (2012). [The influence of wildfire boundary delineation on our understanding of burning patterns in the Alberta foothills](https://doi.org/10.1139/x2012-074). *Canadian Journal of Forest Research*, 42, 1253–1263.
+
+</div>
+
+<div id="ref-Armstrong:1999" class="csl-entry">
+
+Armstrong, G.W. (1999). [A stochastic characterisation of the natural disturbance regime of the boreal mixedwood forest with implications for sustainable forest management](https://doi.org/10.1139/x99-010). *Canadian Journal of Forest Research*, 29, 424–433.
+
+</div>
+
+<div id="ref-Armstrong:2003" class="csl-entry">
+
+Armstrong, G.W. & Cumming, S.G. (2003). [Estimating the Cost of Land Base Changes Due to Wildfire Using Shadow Prices](https://doi.org/10.1093/forestscience/49.5.719). *Forest Science*, 49, 719–730.
+
+</div>
+
+<div id="ref-Bergeron:2004" class="csl-entry">
+
+Bergeron, Y., Flannigan, M., Gauthier, S., Leduc, A. & Lefort, P. (2004). [Past, current and future fire frequency in the Canadian boreal forest: Implications for sustainable forest management](https://doi.org/10.1579/0044-7447-33.6.356). *AMBIO: A Journal of the Human Environment*, 33, 356–360.
+
+</div>
+
+<div id="ref-Boychuk:1997" class="csl-entry">
+
+Boychuk, D., Perera, A.H., Ter-Mikaelian, M.T., Martell, D.L. & Li, C. (1997). [Modelling the effect of spatial scale and correlated fire disturbances on forest age distribution](https://doi.org/10.1016/S0304-3800(96)00042-7). *Ecological Modelling*, 95, 145–164.
+
+</div>
+
+<div id="ref-Clarke:1994" class="csl-entry">
+
+Clarke, K.C., Brass, J.A. & Riggan, P.J. (1994). [A Cellular-Automaton Model of Wildfire Propagation and Extinction](https://www.ncbi.nlm.nih.gov/pubmed/563). *Photogrammetric Engineering and Remote Sensing*, 60, 1355–1367.
+
+</div>
+
+<div id="ref-Cumming:2001" class="csl-entry">
+
+Cumming, S.G. (2001). [A parametric model of the fire-size distribution](https://doi.org/10.1139/x01-032). *Canadian Journal of Forest Research*, 31, 1297–1303.
+
+</div>
+
+<div id="ref-Cumming:1998" class="csl-entry">
+
+Cumming, S.G., Demarchi, D. & Walters, C. (1998). *[A Grid-Based Spatial Model of Forest Dynamics Applied to the Boreal Mixedwood Region](https://doi.org/10.7939/R35N33)* (Working {Paper} No. 1998-8). Sustainable Forest Management Network.
+
+</div>
+
+<div id="ref-Hall:2020" class="csl-entry">
+
+Hall, R.J., Skakun, R.S., Metsaranta, J.M., Landry, R., Fraser, R.H., Raymond, D., *et al.* (2020). [Generating annual estimates of forest fire disturbance in Canada: The National Burned Area Composite](https://doi.org/10.1071/WF19201). *International Journal of Wildland Fire*, 29, 878–891.
+
+</div>
+
+<div id="ref-Hanes:2019" class="csl-entry">
+
+Hanes, C.C., Wang, X., Jain, P., Parisien, M.-A., Little, J.M. & Flannigan, M.D. (2019). [Fire-regime changes in Canada over the last half century](https://doi.org/10.1139/cjfr-2018-0293). *Canadian Journal of Forest Research*, 49, 256–269.
+
+</div>
+
+<div id="ref-Johnson:1994" class="csl-entry">
+
+Johnson, E.A. & Gutsell, S.L. (1994). [Fire frequency models, methods and interpretations](https://doi.org/10.1016/S0065-2504(08)60216-0). *Advances in Ecological Research*, 25, 239–287.
+
+</div>
+
+<div id="ref-Johnson:1985" class="csl-entry">
+
+Johnson, E.A. & Van Wagner, C.E. (1985). [The theory and use of two fire history models](https://doi.org/10.1139/x85-039). *Canadian Journal of Forest Research*, 15, 214–220.
+
+</div>
+
+<div id="ref-Keane:2009" class="csl-entry">
+
+Keane, R.E., Hessburg, P.F., Landres, P.B. & Swanson, F.J. (2009). [The use of historical range and variability (HRV) in landscape management](https://doi.org/10.1016/j.foreco.2009.05.035). *Forest Ecology and Management*, 258, 1025–1037.
+
+</div>
+
+<div id="ref-Kolden:2012" class="csl-entry">
+
+Kolden, C.A., Lutz, J.A., Key, C.H., Kane, J.T. & Wagtendonk, J.W. van. (2012). [Mapped versus actual burned area within wildfire perimeters: Characterizing the unburned](https://doi.org/10.1016/j.foreco.2012.08.020). *Forest Ecology and Management*, 286, 38–47.
+
+</div>
+
+<div id="ref-Landres:1999" class="csl-entry">
+
+Landres, P.B., Morgan, P. & Swanson, F.J. (1999). [Overview of the use of natural variability concepts in managing ecological systems](https://doi.org/10.1890/1051-0761(1999)009[1179:OOTUON]2.0.CO;2). *Ecological Applications*, 9, 1179–1188.
+
+</div>
+
+<div id="ref-Li:2002" class="csl-entry">
+
+Li, C. (2002). [Estimation of fire frequency and fire cycle: A computational perspective](https://doi.org/10.1016/S0304-3800(02)00069-8). *Ecological Modelling*, 154, 103–120.
+
+</div>
+
+<div id="ref-Malamud:1998" class="csl-entry">
+
+Malamud, B.D., Morein, G. & Turcotte, D.L. (1998). [Forest fires: An example of self-organized critical behavior](https://doi.org/10.1126/science.281.5384.1840). *Science*, 281, 1840–1842.
+
+</div>
+
+<div id="ref-Marchal:2017b" class="csl-entry">
+
+Marchal, J., Cumming, S.G. & McIntire, E.J.B. (2017a). [Exploiting Poisson additivity to predict fire frequency from maps of fire weather and land cover in boreal forests of Québec, Canada](https://doi.org/10.1111/ecog.01849). *Ecography*, 40, 200–209.
+
+</div>
+
+<div id="ref-Marchal:2017a" class="csl-entry">
+
+Marchal, J., Cumming, S.G. & McIntire, E.J.B. (2017b). [Land cover, more than monthly fire weather, drives fire-size distribution in Southern Québec forests: Implications for fire risk management](https://doi.org/10.1371/journal.pone.0179294). *PLoS ONE*, 12, 1–17.
+
+</div>
+
+<div id="ref-Marchal:2019" class="csl-entry">
+
+Marchal, J., Cumming, S.G. & McIntire, E.J.B. (2019). [Turning Down the Heat: Vegetation Feedbacks Limit Fire Regime Responses to Global Warming](https://doi.org/10.1007/s10021-019-00398-2). *Ecosystems*.
+
+</div>
+
+<div id="ref-Parisien:2006" class="csl-entry">
+
+Parisien, M.-A., Peters, V.S., Wang, Y., Little, J.M., Bosch, E.M. & Stocks, B.J. (2006). [Spatial patterns of forest fires in Canada, 1980–1999](https://doi.org/10.1071/WF06009). *International Journal of Wildland Fire*, 15, 361–374.
+
+</div>
+
+<div id="ref-Reed:2002" class="csl-entry">
+
+Reed, W.J. & McKelvey, K.S. (2002). [Power-law behaviour and parametric models for the size-distribution of forest fires](https://doi.org/10.1016/S0304-3800(01)00483-5). *Ecological Modelling*, 150, 239–254.
+
+</div>
+
+<div id="ref-Stocks:2002" class="csl-entry">
+
+Stocks, B.J., Mason, J.A., Todd, J.B., Bosch, E.M., Wotton, B.M., Amiro, B.D., *et al.* (2002). [Large forest fires in Canada, 1959–1997](https://doi.org/10.1029/2001JD000484). *Journal of Geophysical Research: Atmospheres*, 107, 8149.
+
+</div>
+
+<div id="ref-VanWagner:1978" class="csl-entry">
+
+Van Wagner, C.E. (1978). [Age-class distribution and the forest fire cycle](https://doi.org/10.1139/x78-034). *Canadian Journal of Forest Research*, 8, 220–227.
+
+</div>
+
+<div id="ref-Weir:2000" class="csl-entry">
+
+Weir, J.M.H., Johnson, E.A. & Miyanishi, K. (2000). [Fire frequency and the spatial age mosaic of the mixed-wood boreal forest in western Canada](https://doi.org/10.1890/1051-0761(2000)010[1162:FFATSA]2.0.CO;2). *Ecological Applications*, 10, 1162–1177.
+
+</div>
+
+</div>
