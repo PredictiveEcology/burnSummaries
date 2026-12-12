@@ -1,5 +1,25 @@
 # burnSummaries (development version)
 
+* Breaking: multi mode no longer creates `sim$fireSizes`, the fire sizes of every replicate in one table, and
+  `fireSizes` is removed from the module's outputs (2.0.1.9005), so the next release is 3.0.0. The table is still written
+  in full, as `burnSummaries_fireSizes_allReps.csv`.
+* Multi mode holds one replicate's fire sizes at a time (2.0.1.9005), so its memory no longer grows with the number
+  of fires. Its tables and maps are unchanged, and so are the data its figures draw, except that the line of expected
+  against simulated fire size differs by floating-point rounding (under 1e-8 ha). It used to bind every replicate's
+  fire sizes into one table, hold several copies of it, stack every replicate's burn map, and draw the fire-size
+  figures from one row per fire. Now a first pass reads, checks and summarises each replicate in turn (its fire
+  regime row, its fires per block, the sum of its fire sizes, and its fires counted by target and simulated size),
+  and a second appends each replicate to `burnSummaries_fireSizes_allReps.csv`, in the columns and types the bound
+  table had. The burn maps are added to a running sum as they are read. The figures are drawn from the counts of
+  fires by size, which are whole cell counts, so a few tens of thousands of pairs stand for tens of millions of
+  fires: the histograms with `fireregimetools::fire_size_histogram(count_col =)` (so `reqdPkgs` needs fireregimetools
+  0.1.2.9002 or later), the hex bins weighted by the counts, and the regression line from the fires' sums of squares.
+  50 replicates of 1000 years, the module run alone: 14.8 million fires peaked at 4.8-4.9 GiB in 119-136 s, against
+  10.6 GiB in 164-172 s with 2.0.1.9004 (two runs each); 78 million fires at 20.9-22.6 GiB in 440-480 s (three runs),
+  against 373 GiB and 72 minutes with 2.0.1. What remains is mostly the observed fire record read in `init`, which
+  does not grow with the simulated fires.
+* `simulatedFireRegime()` and `checkBurnTotals()` make one pass over the fires instead of one per replicate, and
+  `firesFromPieces()` takes `copy = FALSE` to convert a table it is given in place.
 * The block table (`burnSummaries_fireBlocks.csv`) is built in one grouped pass over the fires (2.0.1.9004). The table is
   unchanged. It used to hold a logical vector as long as the fire table for each replicate and block (1000 of them for 50
   replicates of 20 blocks), which took 4 kB per fire: 78 million fires peaked at 373 GiB. It now takes no memory beyond the fire table.
