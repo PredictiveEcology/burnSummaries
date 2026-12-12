@@ -7,7 +7,7 @@ defineModule(sim, list(
            comment = c(ORCID = "0000-0001-7146-8135"))
   ),
   childModules = character(0),
-  version = list(burnSummaries = "2.0.1.9003"),
+  version = list(burnSummaries = "2.0.1.9004"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -934,10 +934,17 @@ fireBlockTable <- function(fireSizes, reps, simTimes, blockYears, pixelHa) {
   yr <- as.numeric(fireSizes$year)
   sz <- as.numeric(fireSizes$simSize)
   out <- expand.grid(rep = reps, block = starts)
-  inBlock <- lapply(seq_len(nrow(out)), function(i)
-    fireSizes$rep == out$rep[i] & yr > out$block[i] & yr <= out$block[i] + blockYears & sz > 0)
-  out$nFires <- vapply(inBlock, sum, numeric(1))
-  out$areaBurnedHa <- vapply(inBlock, function(k) sum(sz[k]) * pixelHa, numeric(1))
+  ## One pass over the fires. A fire is in block number `k = ceiling((year - simTimes[1]) / blockYears) - 1`
+  ## (counting from 0), and `out` holds `rep` fastest, so its row is `rep + nReps * k`. A logical vector as
+  ## long as the fire table for each (rep, block) pair took 4 kB per fire for 50 replicates of 20 blocks.
+  ri <- match(fireSizes$rep, reps)
+  k <- ceiling((yr - starts[1]) / blockYears) - 1
+  keep <- !is.na(ri) & !is.na(k) & k >= 0 & k < length(starts) & sz > 0
+  row <- ri[keep] + length(reps) * k[keep]
+  area <- rowsum(sz[keep], row)
+  out$nFires <- as.numeric(tabulate(row, nbins = nrow(out)))
+  out$areaBurnedHa <- numeric(nrow(out))
+  out$areaBurnedHa[as.integer(rownames(area))] <- area[, 1] * pixelHa
   out
 }
 

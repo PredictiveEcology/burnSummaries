@@ -1,5 +1,8 @@
 # burnSummaries (development version)
 
+* The block table (`burnSummaries_fireBlocks.csv`) is built in one grouped pass over the fires (2.0.1.9004). The table is
+  unchanged. It used to hold a logical vector as long as the fire table for each replicate and block (1000 of them for 50
+  replicates of 20 blocks), which took 4 kB per fire: 78 million fires peaked at 373 GiB. It now takes no memory beyond the fire table.
 * `reqdPkgs` names forestInputs 0.0.1.9005 or later (2.0.1.9003). The stand age map used when no
   `nonForest_timeSinceDisturbance` is supplied comes from `prepInputsStandAgeMap()`, which moved from LandR
   to forestInputs (LandR re-exports it), so a pipeline that fingerprints modules by their `reqdPkgs` now
