@@ -40,6 +40,55 @@ test_that("the CSV and parquet routes, and the order of the replicates, give the
   expect_identical(names(repDirsOf(reversedSim)), c("2", "1"))
 })
 
+## The all-replicates CSV as multi mode wrote it through 2.0.1.9004: every replicate's table, read the way the route
+## reads it and tagged with its replicate, bound by rbindlist(fill = TRUE) and written by fwrite() at once.
+allRepsBound <- function(parts) {
+  f <- tempfile(fileext = ".csv")
+  on.exit(unlink(f))
+  data.table::fwrite(data.table::rbindlist(Filter(Negate(is.null), parts), use.names = TRUE, fill = TRUE), f)
+  readLines(f)
+}
+
+test_that("both routes write the all-replicates CSV that binding every replicate's table wrote", {
+  mods <- writeLandMineStandIn(withr::local_tempdir())
+  out <- file.path(testPaths$outputPath, "multi-allReps")
+  runSingleRep(file.path(out, "rep01"), rep = 1L, fires = TRUE, mods = mods)
+  runSingleRep(file.path(out, "rep02"), rep = 2L, fires = FALSE, mods = mods) ## no parquet; a CSV with no rows
+  runSingleRep(file.path(out, "rep03"), rep = 3L, fires = TRUE, mods = mods)
+  reps <- 1:3
+  dirs <- stats::setNames(file.path(out, sprintf("rep%02d", reps)), reps)
+  allReps <- file.path(out, "burnSummaries_fireSizes_allReps.csv")
+
+  ## the parquet route
+  parquet <- lapply(reps, function(r) {
+    ds <- fireregimetools::open_burn_dataset(file.path(dirs[[r]], "burnSummaries_fireSizes"))
+    if (!is.null(ds)) SpaDES.core::tagReplicate(data.table::as.data.table(dplyr::collect(ds)), r, col = "rep")
+  })
+  expect_null(parquet[[2]])
+  runMulti(out, reps = reps, plots = NA_character_)
+  expect_identical(readLines(allReps), allRepsBound(parquet))
+  read <- repFireSizesReader(dirs, reps, FALSE, NULL)
+  expect_identical(lapply(seq_along(reps), read), parquet)
+  new <- withr::local_tempfile(fileext = ".csv")
+  writeAllReps(read, reps, summariseReplicates(read, reps, c(0, 4), c(0, 4), 1L, 1, "test")$columns, new)
+  expect_identical(readLines(new), allRepsBound(parquet))
+
+  ## the CSV route (`outputsDF`)
+  csv <- lapply(reps, function(r) {
+    SpaDES.core::tagReplicate(data.table::fread(file.path(dirs[[r]], "burnSummaries_fireSizes.csv")), r, col = "rep")
+  })
+  expect_identical(nrow(csv[[2]]), 0L)
+  runMulti(out, reps = reps, outputsDF = repOutputs(out, reps), plots = NA_character_)
+  expect_identical(readLines(allReps), allRepsBound(csv))
+  ## the replicate directories as multi mode names them from `outputsDF`
+  files <- repOutputs(out, reps)$file
+  read <- repFireSizesReader(stats::setNames(dirname(files[basename(files) == "burnSummaries_fireSizes.csv"]), reps),
+                             reps, TRUE, files)
+  expect_identical(lapply(seq_along(reps), read), csv)
+  writeAllReps(read, reps, summariseReplicates(read, reps, c(0, 4), c(0, 4), 1L, 1, "test")$columns, new)
+  expect_identical(readLines(new), allRepsBound(csv))
+})
+
 test_that("fire sizes tagged with another replicate's number stop multi mode", {
   mods <- writeLandMineStandIn(withr::local_tempdir())
   out <- file.path(testPaths$outputPath, "multi-wrongRep")

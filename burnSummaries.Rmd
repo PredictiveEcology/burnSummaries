@@ -247,8 +247,8 @@ In single mode:
 In multi mode:
 
 - `init` reads the replicates' burn and flammability maps, fetches the observed fire record unless `firePolys` is supplied, and makes and saves the simulated and observed mean annual burn maps.
-- `summary` combines the fire sizes of all replicates and writes the fire-regime and fire-per-block tables.
-- `plot` draws the figures.
+- `summary` reads the fire sizes of one replicate at a time, so its memory does not grow with the number of fires; it writes them as one table, and writes the fire-regime and fire-per-block tables.
+- `plot` draws the figures; the fire-size figures are drawn from counts of fires by size.
 
 ```{r eventFlowCheck-burnSummaries, include = FALSE, eval = TRUE, cache = FALSE}
 ## the generated figures need SpaDES.core 3.2.1.9068 or later; older versions skip them

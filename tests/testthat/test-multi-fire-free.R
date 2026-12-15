@@ -24,8 +24,9 @@ test_that("multi mode with every replicate fire-free keeps the fire-size columns
 
   expect_no_warning(sim <- runMulti(allFree, reps = 1:2), message = "Input has no columns")
 
-  expect_identical(nrow(sim$fireSizes), 0L)
-  expect_identical(lapply(sim$fireSizes, class), lapply(ref, class))
+  ## the table multi mode writes when no replicate has fires (no longer `sim$fireSizes`, from 2.0.1.9005)
+  expect_null(sim[["fireSizes"]])
+  expect_identical(lapply(emptyFireSizes(), class), lapply(ref, class))
   expect_identical(
     readLines(file.path(allFree, "burnSummaries_fireSizes_allReps.csv")),
     paste(names(ref), collapse = ",")

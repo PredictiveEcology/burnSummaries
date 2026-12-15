@@ -1,7 +1,7 @@
 ---
 title: "burnSummaries Manual"
-subtitle: "v.2.0.1.9004"
-date: "Last updated: 2026-12-12"
+subtitle: "v.2.0.1.9005"
+date: "Last updated: 2026-12-14"
 output:
   bookdown::html_document2:
     toc: true
@@ -27,7 +27,7 @@ always_allow_html: true
 
 (ref:percent) %
 
-[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/burnSummaries/commit/41a61111029ce0cdd28dc671792f6cd2d1faf87e)
+[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/burnSummaries/commit/5188236a659c847f81f8a4856f6e7eef842070ea)
 
 [![Issues-badge](figures/issuesBadge.png)](https://github.com/PredictiveEcology/burnSummaries/issues)
 
@@ -465,8 +465,8 @@ In single mode:
 In multi mode:
 
 - `init` reads the replicates' burn and flammability maps, fetches the observed fire record unless `firePolys` is supplied, and makes and saves the simulated and observed mean annual burn maps.
-- `summary` combines the fire sizes of all replicates and writes the fire-regime and fire-per-block tables.
-- `plot` draws the figures.
+- `summary` reads the fire sizes of one replicate at a time, so its memory does not grow with the number of fires; it writes them as one table, and writes the fire-regime and fire-per-block tables.
+- `plot` draws the figures; the fire-size figures are drawn from counts of fires by size.
 
 <div class="figure">
 
@@ -487,7 +487,7 @@ Table <a href="#tab:eventObjects-burnSummaries">3</a> lists, for each object, th
   </tr>
  </thead>
 <tbody>
-  <tr grouplength="9"><td colspan="3" style="border-bottom: 1px solid;"><strong>Inputs</strong></td></tr>
+  <tr grouplength="10"><td colspan="3" style="border-bottom: 1px solid;"><strong>Inputs</strong></td></tr>
 <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> flammableMap </td>
    <td style="text-align:left;">  </td>
@@ -533,20 +533,20 @@ Table <a href="#tab:eventObjects-burnSummaries">3</a> lists, for each object, th
    <td style="text-align:left;">  </td>
    <td style="text-align:left;"> create_fireSizes (single) </td>
   </tr>
-  <tr grouplength="2"><td colspan="3" style="border-bottom: 1px solid;"><strong>Inputs the module also updates</strong></td></tr>
+  <tr>
+   <td style="text-align:left;padding-left: 2em;" indentlevel="1"> fireSizes </td>
+   <td style="text-align:left;">  </td>
+   <td style="text-align:left;"> create_fireSizes (single) </td>
+  </tr>
+  <tr grouplength="1"><td colspan="3" style="border-bottom: 1px solid;"><strong>Inputs the module also updates</strong></td></tr>
 <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> rstTimeSinceFire </td>
    <td style="text-align:left;"> .inputObjects (default), init: InitSingle() (single), update_tsf (single) </td>
    <td style="text-align:left;"> save_single (single) </td>
   </tr>
-  <tr>
-   <td style="text-align:left;padding-left: 2em;" indentlevel="1"> fireSizes </td>
-   <td style="text-align:left;"> summary (multi) </td>
-   <td style="text-align:left;"> create_fireSizes (single) </td>
-  </tr>
 </tbody>
 <tfoot><tr><td style="padding: 0; " colspan="100%">
-<sup></sup> Not shown, touching no object in the metadata: init: resolveSummaryPeriod(), init: summaryTimes(), plot.</td></tr></tfoot>
+<sup></sup> Not shown, touching no object in the metadata: init: resolveSummaryPeriod(), init: summaryTimes(), plot, summary.</td></tr></tfoot>
 </table>
 
 #### .inputObjects
@@ -584,12 +584,6 @@ mode = "single": once, at start and at times set by summaryPeriod
 mode = "single": once, at end
 
 <img src="figures/burnSummaries_io_create_fireSizes.png" style="width:100.0%" />
-
-#### summary
-
-mode = "multi": once, at start
-
-<img src="figures/burnSummaries_io_summary.png" style="width:100.0%" />
 
 ### Plotting
 
@@ -629,11 +623,6 @@ Description of the module outputs (Table <a href="#tab:moduleOutputs-burnSummari
   </tr>
  </thead>
 <tbody>
-  <tr>
-   <td style="text-align:left;"> fireSizes </td>
-   <td style="text-align:left;"> data.table </td>
-   <td style="text-align:left;"> summary fire sizes table </td>
-  </tr>
   <tr>
    <td style="text-align:left;"> rstTimeSinceFire </td>
    <td style="text-align:left;"> SpatRaster </td>

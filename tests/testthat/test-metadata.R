@@ -42,7 +42,6 @@ test_that("outputs are the expected names and classes", {
   expect_identical(
     outputs[order(tolower(names(outputs)))],
     c(
-      "fireSizes"        = "data.table",
       "rstTimeSinceFire" = "SpatRaster"
 )
   )
