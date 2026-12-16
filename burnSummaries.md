@@ -1,7 +1,7 @@
 ---
 title: "burnSummaries Manual"
-subtitle: "v.2.0.1.9005"
-date: "Last updated: 2026-12-15"
+subtitle: "v.2.0.1.9007"
+date: "Last updated: 2026-12-16"
 output:
   bookdown::html_document2:
     toc: true
@@ -27,7 +27,7 @@ always_allow_html: true
 
 (ref:percent) %
 
-[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/burnSummaries/commit/13159b2265bfb605fb18cb933801dc79e68fb4de)
+[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/burnSummaries/commit/0ea75518ff1b1d14bcccbf95a81b3f4a63ed2463)
 
 [![Issues-badge](figures/issuesBadge.png)](https://github.com/PredictiveEcology/burnSummaries/issues)
 
@@ -64,6 +64,9 @@ It runs in one of two modes (parameter `mode`):
   It then tabulates the fire regime of each replicate and of the observed record (number of fires, area burned per year and largest fire), and the fire in each block of `summaryInterval` years.
 
 The observed record is the National Burned Area Composite (NBAC) perimeters from `nbacStartYear` (1972) on, and the National Fire Database (NFDB) polygons for earlier years.
+The NFDB polygons before 1972 are a separate archive, of perimeters mapped mostly from the air, which overestimate area burned.
+They are downloaded, into `NFDB_poly_pre1972` in the input folder, only when `historicYears` is set and starts before 1972 (and before `nbacStartYear`); with `historicYears` unset, the observed record starts in 1972.
+That holds for the current NFDB release, which is split by year: a release that is not, such as `NFDB_poly_20210707`, holds the years before 1972 itself, and a window that starts before 1972 stops beside it rather than count those fires twice.
 
 ### Fire-regime metrics
 
@@ -83,6 +86,7 @@ The simulated area burned per year is the sum of the replicate's fire sizes over
 
 The observed rate is the area burned divided by the length of the record, years without fire included ([Li 2002](#ref-Li:2002)).
 The record is the years set by `historicYears`, or else the first to the last year of the record itself.
+`historicYears` takes both years or neither: a window with one year set, or with its first year after its last, stops the run, as does an `nbacStartYear` of `NA` when the record is downloaded.
 Leaving out fire-free years at either end of a record would overstate the rate.
 
 Area burned varies greatly from year to year.
@@ -237,6 +241,8 @@ In multi mode it reads the replicates' saved files, listed in `outputsDF` or fou
 Table <a href="#tab:moduleParams-burnSummaries">2</a> lists the parameters.
 `summaryPeriod` and `summaryInterval` set the years in which time since fire is saved and the length of the blocks in the fire tables; with `summaryPeriod` unset, the summaries cover the last 30% of the run (years 700 to 1000 of a run of 1000 years or more).
 In multi mode, `reps` lists the replicates, `simTimes` gives the start and end of their runs, `regimePeriod` limits the years of the simulated fire regime, and `historicYears` limits the years of the observed record.
+`summaryPeriod`, `regimePeriod` and `historicYears` each take both years or neither: one year set alone stops the run.
+So does a first year after the last, and for `regimePeriod` a first year equal to the last, since the regime counts the fires in the years after the first.
 
 <table class="table" style="margin-left: auto; margin-right: auto;">
 <caption><span id="tab:moduleParams-burnSummaries"></span>Table 2: List of <em>burnSummaries</em> parameters and their description.</caption>
@@ -285,7 +291,7 @@ In multi mode, `reps` lists the replicates, `simTimes` gives the start and end o
    <td style="text-align:left;"> NA, NA </td>
    <td style="text-align:left;"> NA </td>
    <td style="text-align:left;"> NA </td>
-   <td style="text-align:left;"> (multi mode) first and last year of the observed fire record used for the historic mean annual burn map and the observed row of the fire regime table, e.g. `c(1985L, 2024L)`. `NA` (the default) uses every year the record holds. </td>
+   <td style="text-align:left;"> (multi mode) first and last year of the observed fire record used for the historic mean annual burn map and the observed row of the fire regime table, e.g. `c(1985L, 2024L)`. `NA` (the default) uses every year the record holds; a downloaded record with the current split NFDB release then starts in 1972, as the NFDB polygons before 1972 are downloaded only for a window that starts before then. Such a window needs the current split release in the input folder: beside a release not split by year, such as `NFDB_poly_20210707`, the run stops. Set both years or neither: one year alone, or a first year after the last, is an error. </td>
    <td style="text-align:left;"> TRUE </td>
   </tr>
   <tr>
@@ -312,7 +318,7 @@ In multi mode, `reps` lists the replicates, `simTimes` gives the start and end o
    <td style="text-align:left;"> 1972 </td>
    <td style="text-align:left;"> NA </td>
    <td style="text-align:left;"> NA </td>
-   <td style="text-align:left;"> first year of the historic fire record (multi mode) taken from NBAC perimeters; earlier years come from NFDB polygons. NBAC begins in 1972. </td>
+   <td style="text-align:left;"> first year of the historic fire record (multi mode) taken from NBAC perimeters; earlier years come from NFDB polygons. NBAC begins in 1972. `NA` is an error unless `firePolys` are supplied, which do not use it. </td>
    <td style="text-align:left;"> TRUE </td>
   </tr>
   <tr>
@@ -321,7 +327,7 @@ In multi mode, `reps` lists the replicates, `simTimes` gives the start and end o
    <td style="text-align:left;"> NA, NA </td>
    <td style="text-align:left;"> NA </td>
    <td style="text-align:left;"> NA </td>
-   <td style="text-align:left;"> (multi mode) first and last simulation year the simulated rows of `burnSummaries_fireRegime.csv` cover: fires in the years after the first up to and including the last, e.g. `c(700L, 1000L)` to leave out a run's transient. `NA` (the default) covers the whole run, `simTimes`. </td>
+   <td style="text-align:left;"> (multi mode) first and last simulation year the simulated rows of `burnSummaries_fireRegime.csv` cover: fires in the years after the first up to and including the last, e.g. `c(700L, 1000L)` to leave out a run's transient. `NA` (the default) covers the whole run, `simTimes`. Set both years or neither: one alone is an error, and so is a first year that is not before the last. </td>
    <td style="text-align:left;"> TRUE </td>
   </tr>
   <tr>
@@ -366,7 +372,7 @@ In multi mode, `reps` lists the replicates, `simTimes` gives the start and end o
    <td style="text-align:left;"> NA, NA </td>
    <td style="text-align:left;"> NA </td>
    <td style="text-align:left;"> NA </td>
-   <td style="text-align:left;"> lower and upper end of the range of simulation times used for summary analyses. `NA` (the default) means the last 30% of the run, which is years 700 to 1000 of a 1000-year run; a run shorter than 1000 years gets a message with the period chosen. </td>
+   <td style="text-align:left;"> lower and upper end of the range of simulation times used for summary analyses. `NA` (the default) means the last 30% of the run, which is years 700 to 1000 of a 1000-year run; a run shorter than 1000 years gets a message with the period chosen. Set both or neither: one alone is an error, and so is a first year after the last. </td>
    <td style="text-align:left;"> TRUE </td>
   </tr>
   <tr>

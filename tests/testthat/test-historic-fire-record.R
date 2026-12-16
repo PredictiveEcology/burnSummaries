@@ -102,3 +102,58 @@ test_that("the historic burn map takes NFDB only before 1972 and drops undated p
   expect_identical(which(hist > 0), 1:2)
   expect_equal(hist[1:2], c(0.1, 0.1), tolerance = 1e-6)
 })
+
+test_that("the pre-1972 NFDB archive is fetched only for a window that starts before 1972", {
+  r <- terra::rast(nrows = 1, ncols = 2, xmin = 0, xmax = 200, ymin = 0, ymax = 100, crs = "EPSG:3400")
+  out <- file.path(testPaths$outputPath, "multi-pre1972")
+  dir.create(file.path(out, "rep01"), recursive = TRUE, showWarnings = FALSE)
+  terra::writeRaster(terra::rast(r, vals = 1L), file.path(out, "rep01", "flammableMap_year4.tif"))
+  terra::writeRaster(terra::rast(r, vals = 0L), file.path(out, "rep01", "burnMap_year4.tif"))
+  ## cell 1: NBAC 1980; cell 2: NFDB 1965, which only the pre-1972 archive holds
+  nbac <- cellPolys(r, 1, 1980)
+  nfdb <- cellPolys(r, 2, 1965)
+  asked <- logical()
+  dests <- character()
+  testthat::local_mocked_bindings(
+    fetch_nbac_polys = function(...) nbac,
+    fetch_nfdb_polys = function(..., include_pre1972 = FALSE, pre1972_dest = NULL) {
+      asked <<- c(asked, include_pre1972)
+      dests <<- c(dests, pre1972_dest)
+      nfdb[nfdb$YEAR >= 1972 | include_pre1972, ]
+    },
+    .package = "fireregimetools"
+  )
+  ## the cells with a fire in the historic burn map
+  burned <- function(historicYears, nbacStartYear = 1972L) {
+    suppressMessages(SpaDES.core::simInitAndSpades(
+      times = list(start = 0, end = 4),
+      params = list(burnSummaries = list(
+        mode = "multi", reps = 1L, simTimes = c(0, 4), summaryPeriod = c(2L, 4L),
+        summaryInterval = 1L, minCellHa = 1, historicYears = historicYears,
+        nbacStartYear = nbacStartYear, .studyAreaName = "test", .plots = NA_character_
+      )),
+      modules = "burnSummaries",
+      paths = utils::modifyList(testPaths, list(outputPath = out))
+    ))
+    hist <- terra::values(
+      terra::rast(file.path(out, "meanAnnualCumulBurnMapHistoric.tif")),
+      mat = FALSE
+    )
+    which(hist > 0)
+  }
+  ## unset: the record starts in 1972
+  expect_identical(burned(c(NA_integer_, NA_integer_)), 1L)
+  ## half set: stops before anything is fetched (checkHistoricYears())
+  expect_error(burned(c(1960L, NA_integer_)), "one year set")
+  ## a window from before 1972 takes the 1965 fire
+  expect_identical(burned(c(1960L, 1990L)), 1:2)
+  expect_identical(burned(c(1972L, 1990L)), 1L)
+  ## and before nbacStartYear: no year from 1968 on is backfilled when NBAC starts in 1965, and no
+  ## year from 1972 on is in the pre-1972 archive
+  expect_identical(burned(c(1968L, 1990L), nbacStartYear = 1965L), 1L)
+  expect_identical(burned(c(1975L, 1990L), nbacStartYear = 1980L), 1L)
+  expect_identical(asked, c(FALSE, TRUE, FALSE, FALSE, FALSE))
+  ## cached beside the 1972-onward archive, in the input folder
+  expect_identical(unique(basename(dests)), "NFDB_poly_pre1972")
+  expect_identical(unique(normalizePath(dirname(dests))), normalizePath(testPaths$inputPath))
+})

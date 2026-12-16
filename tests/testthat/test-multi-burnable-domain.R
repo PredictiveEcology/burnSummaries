@@ -142,6 +142,36 @@ test_that("historicYears sets the record on the burnable cells: its fires and it
   expect_equal(maps$observed$areaBurnedHaPerYear, 3 * prod(terra::res(r)) / 1e4 / 40, tolerance = 1e-6)
 })
 
+test_that("multi mode stops on a window with one year set, a reversed window, or an NA boundary", {
+  ## and on a regime period with one year set or reversed, before the burn maps are read rather than at the
+  ## summaries. Each was read without a word through 2.0.1.9006: one year set as no window, a reversed window as
+  ## a record with no fire, and an `NA` boundary as a record with no fire on either side of it
+  objs <- list(studyArea = domainStudyArea(), fireReturnInterval = domainFRI())
+  bad <- list(
+    halfSet = list(list(historicYears = c(1971L, NA)), "one year set"),
+    reversed = list(list(historicYears = c(2010L, 1971L)), "first year comes after the last"),
+    naBoundary = list(list(nbacStartYear = NA_integer_), "`nbacStartYear` must be one whole year"),
+    halfRegime = list(list(regimePeriod = c(2L, NA)), "`regimePeriod` has one year set"),
+    reversedRegime = list(list(regimePeriod = c(5L, 2L)), "`regimePeriod` runs from 5 to 2"),
+    ## through 2.0.1.9006 this stopped only at the summaries, after the burn maps were written
+    outsideRegime = list(list(regimePeriod = c(2L, 9L)), "`regimePeriod` \\(2 to 9\\) is not within the simulation times 0 to 4")
+  )
+  for (nm in names(bad)) {
+    out <- file.path(testPaths$outputPath, paste0("multi-bad-", nm)) ## runMultiDomain() writes its inputs here
+    expect_error(runMultiDomain(out, objs, bad[[nm]][[1]]), bad[[nm]][[2]])
+    ## stopped before anything was written
+    expect_false(file.exists(file.path(out, "meanAnnualCumulBurnMapHistoric.tif")))
+  }
+  ## supplied firePolys do not use nbacStartYear, so an NA there does not stop the run
+  supplied <- list(cellPolys(domainGrid(), 1, 1990))
+  maps <- runMultiDomain(
+    file.path(testPaths$outputPath, "multi-bad-supplied"),
+    c(objs, list(firePolys = supplied)),
+    list(nbacStartYear = NA_integer_)
+  )
+  expect_match(maps$messages, "historic record 1990-1990", all = FALSE)
+})
+
 test_that("supplied firePolys replace the download, on the burnable cells, without undated fires", {
   r <- domainGrid()
   supplied <- list(cellPolys(r, c(1, 5, 6, 7), c(1990, 1995, -9999, 2000)))

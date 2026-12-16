@@ -7,7 +7,7 @@ defineModule(sim, list(
            comment = c(ORCID = "0000-0001-7146-8135"))
   ),
   childModules = character(0),
-  version = list(burnSummaries = "2.0.1.9005"),
+  version = list(burnSummaries = "2.0.1.9007"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -27,8 +27,10 @@ defineModule(sim, list(
                   "PredictiveEcology/forestInputs@development (>= 0.0.1.9005)",
                   ## filter_fire_records(): the observed fires of `fireCauses`, without prescribed burns (9012);
                   ## 0.1.2: documents that load_nbac_polys() keeps NFIREID, which groups split NBAC fires;
-                  ## 0.1.2.9002: fire_size_histogram(count_col =) draws the histograms from counts of fires by size
-                  "FOR-CAST/fireregimetools@main (>= 0.1.2.9002)",
+                  ## 0.1.2.9002: fire_size_histogram(count_col =) draws the histograms from counts of fires by size;
+                  ## 0.1.2.9003: fetch_nfdb_polys(pre1972_dest =) caches the pre-1972 polygons under inputPath;
+                  ## 0.1.2.9004: and stops rather than add them to a release that already holds them
+                  "FOR-CAST/fireregimetools@main (>= 0.1.2.9004)",
                   ## hexbin: ggplot2::geom_hex() needs it (a ggplot2 Suggests, so not installed with it)
                   "ggplot2", "ggspatial", "googledrive", "hexbin", "patchwork",
                   "ragg", "reproducible", "sf",
@@ -52,7 +54,12 @@ defineModule(sim, list(
     defineParameter("historicYears", "integer", c(NA_integer_, NA_integer_), NA, NA,
                     paste("(multi mode) first and last year of the observed fire record used for the historic",
                           "mean annual burn map and the observed row of the fire regime table, e.g.",
-                          "`c(1985L, 2024L)`. `NA` (the default) uses every year the record holds.")),
+                          "`c(1985L, 2024L)`. `NA` (the default) uses every year the record holds; a downloaded",
+                          "record with the current split NFDB release then starts in 1972, as the NFDB polygons",
+                          "before 1972 are downloaded only for a window that starts before then. Such a window needs",
+                          "the current split release in the input folder: beside a release not split by year, such",
+                          "as `NFDB_poly_20210707`, the run stops. Set both years or neither: one year alone, or a",
+                          "first year after the last, is an error.")),
     defineParameter("mode", "character", "single", NA, NA,
                     paste("use 'single' to run part of a simulation;",
                           "use 'multi' to run as part of postprocessing multiple runs.")),
@@ -63,12 +70,14 @@ defineModule(sim, list(
                           "Values are the mean annual share of the cell's burnable area burned.")),
     defineParameter("nbacStartYear", "integer", 1972L, NA, NA,
                     paste("first year of the historic fire record (multi mode) taken from NBAC",
-                          "perimeters; earlier years come from NFDB polygons. NBAC begins in 1972.")),
+                          "perimeters; earlier years come from NFDB polygons. NBAC begins in 1972. `NA` is an error",
+                          "unless `firePolys` are supplied, which do not use it.")),
     defineParameter("regimePeriod", "integer", c(NA_integer_, NA_integer_), NA, NA,
                     paste("(multi mode) first and last simulation year the simulated rows of",
                           "`burnSummaries_fireRegime.csv` cover: fires in the years after the first up to and",
                           "including the last, e.g. `c(700L, 1000L)` to leave out a run's transient.",
-                          "`NA` (the default) covers the whole run, `simTimes`.")),
+                          "`NA` (the default) covers the whole run, `simTimes`. Set both years or neither: one",
+                          "alone is an error, and so is a first year that is not before the last.")),
     defineParameter("reps", "integer", 1L:10L, 1L, NA_integer_,
                     paste("in single mode, should be length 1 indicating the replicate id;",
                           "in multi mode, a vector of replicate IDs.")),
@@ -82,7 +91,8 @@ defineModule(sim, list(
     defineParameter("summaryPeriod", "integer", c(NA_integer_, NA_integer_), NA, NA,
                     paste("lower and upper end of the range of simulation times used for summary analyses.",
                           "`NA` (the default) means the last 30% of the run, which is years 700 to 1000 of a",
-                          "1000-year run; a run shorter than 1000 years gets a message with the period chosen.")),
+                          "1000-year run; a run shorter than 1000 years gets a message with the period chosen.",
+                          "Set both or neither: one alone is an error, and so is a first year after the last.")),
     defineParameter(".plots", "character", "png", NA, NA,
                     "Used by `Plots` function, which can be optionally used here."),
     defineParameter(".plotInitialTime", "numeric", start(sim), NA, NA,
@@ -337,13 +347,15 @@ summaryTimes <- function(period, interval) seq(period[1], period[2], by = interv
 #'
 #' `NA` means the last 30% of the run: years 700 to 1000 of a 1000-year run, and the last 30% of a
 #' shorter one (a run longer than 1000 years still uses 700 to 1000). A period outside the run is
-#' an error.
+#' an error, and so is one with one year set, or that is not two whole years (checkYearPair()), or
+#' whose first year comes after its last (checkYearOrder()).
 #'
 #' @param period The `summaryPeriod` parameter, length 2, `NA` for the default.
 #' @param start,end Start and end times of the simulation.
 #'
 #' @return An integer vector of length 2.
 resolveSummaryPeriod <- function(period, start, end) {
+  period <- checkYearOrder(checkYearPair(period, "summaryPeriod", "for the last 30% of the run"), "summaryPeriod")
   if (anyNA(period)) {
     runLength <- end - start
     period <- if (runLength >= 1000) start + c(700L, 1000L) else c(start + round(0.7 * runLength), end)
@@ -354,7 +366,7 @@ resolveSummaryPeriod <- function(period, start, end) {
     }
   }
   if (min(period) < start || max(period) > end) {
-    stop("summaryPeriod ", period[1], " to ", period[2], " is outside the simulation times ",
+    stop("burnSummaries: `summaryPeriod` (", period[1], " to ", period[2], ") is outside the simulation times ",
          start, " to ", end, ". Set summaryPeriod within the run's times.")
   }
   as.integer(period)
@@ -406,6 +418,13 @@ InitSingle <- function(sim) {
 }
 
 InitMulti <- function(sim) {
+  ## the observed record's window, the simulated regime's period, and the boundary between the observed
+  ## record's sources when it is downloaded (supplied `firePolys` do not use it), checked before any file is read
+  hy <- checkHistoricYears(P(sim)$historicYears)
+  ## the regime period's form and order here, and its range once `simTimes` is resolved, below
+  checkRegimePeriod(P(sim)$regimePeriod)
+  if (!exists("firePolys", envir(sim))) nbacStartYear <- checkNbacStartYear(P(sim)$nbacStartYear)
+
   ## check for necessary output files -----------------------------------------------
   mod$useOutputs <- NROW(sim$outputsDF) > 0
   mod$outputFiles <- if (mod$useOutputs) unique(sim$outputsDF$file)
@@ -420,6 +439,8 @@ InitMulti <- function(sim) {
 
   ## assigned back: P(sim)$simTimes is read downstream, not just for padding
   P(sim)$simTimes <- resolveSimYears(P(sim)$simTimes, sim)
+  ## a regime period outside the run stops here, before the burn maps are read, not at the summaries
+  resolveRegimePeriod(P(sim)$regimePeriod, P(sim)$simTimes)
   pad <- padYears(P(sim)$simTimes)
 
   ## all reps have same flammable map
@@ -471,15 +492,25 @@ InitMulti <- function(sim) {
     ## still returned the full feature count (the .shx index was intact), so these historic
     ## summaries were once built from ~30% of the record with nothing failing.
     ## fire_years is left at its default (NULL): keep every year the records contain.
+    ## The NFDB polygons before 1972 are a separate archive, of perimeters mapped mostly from the air,
+    ## which overestimate area burned; fireregimetools fetches it only when asked. It is asked for
+    ## only when `historicYears` is set and reaches a year the backfill takes from it, so a run that
+    ## leaves the window unset keeps an observed record that starts in 1972. It is cached under the
+    ## input folder, beside the 1972-onward archive.
+    pre1972 <- !anyNA(hy) && hy[1] < min(nbacStartYear, 1972L)
     nbac <- fireregimetools::fetch_nbac_polys(flammableMap, dest = dst)
-    nfdb <- fireregimetools::fetch_nfdb_polys(flammableMap, dest = dst)
+    nfdb <- fireregimetools::fetch_nfdb_polys(
+      flammableMap,
+      dest = dst,
+      include_pre1972 = pre1972,
+      pre1972_dest = file.path(dst, "NFDB_poly_pre1972")
+    )
 
-    historicFirePolys(nbac, nfdb, nbacStartYear = P(sim)$nbacStartYear, fireCauses = P(sim)$fireCauses)
+    historicFirePolys(nbac, nfdb, nbacStartYear = nbacStartYear, fireCauses = P(sim)$fireCauses)
   }
 
   ## the `historicYears` window, and no undated fire (`YEAR` 0, -9999 or missing; historicFirePolys()
   ## already drops these from the downloaded record, but supplied polygons may hold them)
-  hy <- P(sim)$historicYears
   undated <- sum(!(firePolys$YEAR > 0), na.rm = TRUE) + sum(is.na(firePolys$YEAR))
   if (undated > 0L) message(sprintf("  %d fire polygon(s) with no year left out of the observed record", undated))
   firePolys <- firePolys[which(firePolys$YEAR > 0 & (anyNA(hy) | (firePolys$YEAR >= hy[1] & firePolys$YEAR <= hy[2]))), ]
@@ -951,6 +982,67 @@ checkMetreGrid <- function(r) {
   invisible(r)
 }
 
+## `historicYears` as two whole years, first to last, or `c(NA, NA)` when it is unset (all `NA`, the
+## default). Through 2.0.1.9006 a window with one year set was read as unset, and one whose first year came
+## after its last was a record with no fire, both without a word; now each stops.
+checkHistoricYears <- function(historicYears) {
+  checkYearOrder(checkYearPair(historicYears, "historicYears", "to use every year of the record"), "historicYears")
+}
+
+## `regimePeriod` as two whole years, the first before the last, or `c(NA, NA)` when it is unset. The regime
+## counts the fires in the years after the first up to the last, so a period whose years are equal holds none.
+## Through 2.0.1.9006 a reversed period was reported as outside the simulation times.
+checkRegimePeriod <- function(regimePeriod) {
+  checkYearOrder(checkYearPair(regimePeriod, "regimePeriod", "for the whole run"), "regimePeriod", strict = TRUE)
+}
+
+## The pair of years `x` from checkYearPair(), unchanged; stops when its first year comes after its last, or,
+## with `strict`, is not before it. An unset pair passes.
+checkYearOrder <- function(x, name, strict = FALSE) {
+  if (anyNA(x)) return(x)
+  if (x[1] > x[2] || (strict && x[1] == x[2])) {
+    stop("burnSummaries: `", name, "` runs from ", x[1], " to ", x[2], ": the first year ",
+         if (strict) "must come before the last." else "comes after the last.")
+  }
+  x
+}
+
+## `nbacStartYear` as one whole year. Through 2.0.1.9006 an `NA` left the observed record empty: no NBAC
+## fire is on or after it, and no NFDB fire before it.
+checkNbacStartYear <- function(nbacStartYear) {
+  if (length(nbacStartYear) != 1L || !isWholeYear(nbacStartYear)) {
+    stop("burnSummaries: `nbacStartYear` must be one whole year, e.g. 1972, when NBAC begins; it is ",
+         if (length(nbacStartYear)) paste(nbacStartYear, collapse = ", ") else "empty", ".")
+  }
+  as.integer(nbacStartYear)
+}
+
+## The parameter `name`, a pair of years, as two integers, or `c(NA, NA)` when it is unset (`NA` or
+## `c(NA, NA)`, the default of `historicYears`, `summaryPeriod` and `regimePeriod`). One year set alone stops:
+## each was read as unset through 2.0.1.9006, so the default was used without a word. So does a value that is
+## not two whole years, an empty one included. `unset` says what leaving it unset does, for the message.
+checkYearPair <- function(x, name, unset) {
+  if (length(x) %in% 1:2 && all(is.na(x))) return(c(NA_integer_, NA_integer_))
+  shown <- if (length(x)) paste(x, collapse = ", ") else "empty"
+  if (length(x) != 2L) {
+    stop("burnSummaries: `", name, "` must be two years, the first and last; it is ", shown, ".")
+  }
+  if (anyNA(x)) {
+    stop("burnSummaries: `", name, "` has one year set (", shown, "). Set both, or neither ", unset, ".")
+  }
+  if (!all(isWholeYear(x))) {
+    stop("burnSummaries: `", name, "` must be whole years; it is ", shown, ".")
+  }
+  as.integer(x)
+}
+
+## Which of `x` are whole numbers that as.integer() keeps: not `NA`, infinite, fractional or out of the integer
+## range, any of which it would turn into `NA` (or truncate) and so back into an unset window or an empty record.
+isWholeYear <- function(x) {
+  if (!is.numeric(x)) return(rep(FALSE, length(x)))
+  !is.na(x) & is.finite(x) & x == round(x) & abs(x) <= .Machine$integer.max
+}
+
 ## One row per fire from the rows of `fireSizes`. LandMine (>= 1.0.13) records a fire that stalls in the
 ## second phase of its reburns as several rows: what burned, then the shortfall ignited again from new
 ## start cells, all sharing the fire's `fireID` and original `targetSize`. `fireID` is issued per burn
@@ -983,10 +1075,11 @@ firesFromPieces <- function(fireSizes, copy = TRUE) {
 
 ## The years the simulated fire regime covers: `regimePeriod` when set, else the whole run, `simTimes`.
 resolveRegimePeriod <- function(regimePeriod, simTimes) {
+  regimePeriod <- checkRegimePeriod(regimePeriod)
   if (anyNA(regimePeriod)) return(simTimes)
-  if (regimePeriod[1] >= regimePeriod[2] || regimePeriod[1] < simTimes[1] || regimePeriod[2] > simTimes[2]) {
-    stop("regimePeriod ", regimePeriod[1], " to ", regimePeriod[2], " is not within the simulation times ",
-         simTimes[1], " to ", simTimes[2], ". Set regimePeriod within the run's times.")
+  if (regimePeriod[1] < simTimes[1] || regimePeriod[2] > simTimes[2]) {
+    stop("burnSummaries: `regimePeriod` (", regimePeriod[1], " to ", regimePeriod[2], ") is not within the ",
+         "simulation times ", simTimes[1], " to ", simTimes[2], ". Set regimePeriod within the run's times.")
   }
   regimePeriod
 }

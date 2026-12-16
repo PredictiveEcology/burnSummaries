@@ -130,6 +130,9 @@ It runs in one of two modes (parameter `mode`):
   It then tabulates the fire regime of each replicate and of the observed record (number of fires, area burned per year and largest fire), and the fire in each block of `summaryInterval` years.
 
 The observed record is the National Burned Area Composite (NBAC) perimeters from `nbacStartYear` (1972) on, and the National Fire Database (NFDB) polygons for earlier years.
+The NFDB polygons before 1972 are a separate archive, of perimeters mapped mostly from the air, which overestimate area burned.
+They are downloaded, into `NFDB_poly_pre1972` in the input folder, only when `historicYears` is set and starts before 1972 (and before `nbacStartYear`); with `historicYears` unset, the observed record starts in 1972.
+That holds for the current NFDB release, which is split by year: a release that is not, such as `NFDB_poly_20210707`, holds the years before 1972 itself, and a window that starts before 1972 stops beside it rather than count those fires twice.
 
 ### Fire-regime metrics
 
@@ -149,6 +152,7 @@ The simulated area burned per year is the sum of the replicate's fire sizes over
 
 The observed rate is the area burned divided by the length of the record, years without fire included [@Li:2002].
 The record is the years set by `historicYears`, or else the first to the last year of the record itself.
+`historicYears` takes both years or neither: a window with one year set, or with its first year after its last, stops the run, as does an `nbacStartYear` of `NA` when the record is downloaded.
 Leaving out fire-free years at either end of a record would overstate the rate.
 
 Area burned varies greatly from year to year.
@@ -228,6 +232,8 @@ SpaDES.docs::moduleTable(df_inputs, caption = "List of (ref:burnSummaries) input
 Table \@ref(tab:moduleParams-burnSummaries) lists the parameters.
 `summaryPeriod` and `summaryInterval` set the years in which time since fire is saved and the length of the blocks in the fire tables; with `summaryPeriod` unset, the summaries cover the last 30% of the run (years 700 to 1000 of a run of 1000 years or more).
 In multi mode, `reps` lists the replicates, `simTimes` gives the start and end of their runs, `regimePeriod` limits the years of the simulated fire regime, and `historicYears` limits the years of the observed record.
+`summaryPeriod`, `regimePeriod` and `historicYears` each take both years or neither: one year set alone stops the run.
+So does a first year after the last, and for `regimePeriod` a first year equal to the last, since the regime counts the fires in the years after the first.
 
 
 ```{r moduleParams-burnSummaries, echo = FALSE, eval = TRUE, message = FALSE, warning = FALSE}

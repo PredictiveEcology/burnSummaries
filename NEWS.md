@@ -1,5 +1,30 @@
 # burnSummaries (development version)
 
+* `summaryPeriod` and `regimePeriod` with one year set stop too (2.0.1.9007), as do values that are not two whole
+  years. Each was read as unset, so the default period was used: the last 30% of the run for `summaryPeriod`
+  (on a run shorter than 1000 years with a message that it was not set), the whole run for `regimePeriod`.
+  `regimePeriod` is checked at the start of multi mode, with `historicYears`, and so is a `regimePeriod` outside
+  the simulation times, before the burn maps are read: it used to stop only when the summaries were made.
+  A period whose first year comes after its last now stops with a message that says so: a reversed
+  `summaryPeriod` failed later with R's "wrong sign in 'by' argument", and a reversed `regimePeriod`, or one
+  whose years are equal, was reported as outside the simulation times. The errors for a period outside the
+  simulation times now begin with "burnSummaries:", as the module's other parameter checks do.
+* Multi mode stops on an observed-record window it cannot use (2.0.1.9007), before it reads any file: a
+  `historicYears` with one year set, which was read as unset so the record took every year; one whose first year
+  comes after its last, which gave a record with no fire; and an `nbacStartYear` of `NA`, which left the record
+  empty. The error says which. A window left unset, all `NA`, is unchanged, and supplied `firePolys`, which do not
+  use `nbacStartYear`, are not checked for it.
+* `reqdPkgs` needs fireregimetools 0.1.2.9004 (2.0.1.9007), which stops rather than count the fires before 1972
+  twice when the input folder holds an NFDB release that is not split by year, such as `NFDB_poly_20210707`: a
+  `historicYears` window from before 1972 fetches the pre-1972 polygons beside it.
+* Multi mode can include the NFDB polygons before 1972 in the observed fire record again (2.0.1.9006): they are
+  downloaded when `historicYears` is set and starts before 1972 (and before `nbacStartYear`). They are a separate
+  archive, which `fireregimetools::fetch_nfdb_polys()` fetches only with `include_pre1972 = TRUE`; since 1.0.2 the
+  module has read only the 1972-onward archive, so the NFDB backfill of the years before `nbacStartYear` (1972 by
+  default) was empty whatever the window. The archive goes to `NFDB_poly_pre1972` in the input folder
+  (`pre1972_dest`, so `reqdPkgs` needs fireregimetools 0.1.2.9003 or later). A run that leaves `historicYears` unset
+  is unchanged: its observed record starts in 1972, because those perimeters, mapped mostly from the air,
+  overestimate area burned. Supplied `firePolys` are unchanged too.
 * Breaking: multi mode no longer creates `sim$fireSizes`, the fire sizes of every replicate in one table, and
   `fireSizes` is removed from the module's outputs (2.0.1.9005), so the next release is 3.0.0. The table is still written
   in full, as `burnSummaries_fireSizes_allReps.csv`.
